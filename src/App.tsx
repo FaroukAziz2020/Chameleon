@@ -154,8 +154,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      {/* Vibrant Clean Header — Multicolored Chameleon Logo + "Chameleon" only */}
-      <header className="no-print sticky top-0 z-30 border-b border-violet-950/10 bg-white/80 backdrop-blur-md">
+      {/* Seamless Header blending directly into the vibrant background */}
+      <header className="no-print sticky top-0 z-30 bg-transparent backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
@@ -163,7 +163,7 @@ export default function App() {
             className="flex items-center gap-2.5 text-left group"
           >
             <img
-              src="/favicon.svg"
+              src="/chameleon-icon.svg?v=2"
               alt="Chameleon"
               className="h-10 w-10 rounded-xl shadow-sm transition-transform group-hover:scale-105"
             />
@@ -187,14 +187,14 @@ export default function App() {
                       active
                         ? 'chameleon-gradient text-white shadow-xs'
                         : done
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : 'text-slate-400'
+                          ? 'bg-emerald-100/90 text-emerald-950'
+                          : 'text-slate-600'
                     }`}
                   >
                     {done && <CheckCircle2 className="h-3 w-3 text-emerald-600" />}
                     {label}
                   </span>
-                  {idx < 2 && <span className="text-slate-300">/</span>}
+                  {idx < 2 && <span className="text-slate-400">/</span>}
                 </div>
               );
             })}
@@ -291,7 +291,7 @@ export default function App() {
       </main>
 
       {/* Clean Minimal Footer */}
-      <footer className="no-print border-t border-slate-200/70 py-5 text-center text-xs text-slate-500">
+      <footer className="no-print border-t border-slate-900/10 py-5 text-center text-xs font-medium text-slate-600">
         Chameleon — Original CV template preserved • Stateless &amp; private (zero history saved)
       </footer>
     </div>
