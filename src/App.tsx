@@ -6,6 +6,7 @@ import {
   Globe,
   KeyRound,
   Loader2,
+  Server,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -19,6 +20,7 @@ import type {
 } from './types';
 import {
   auditCvFit,
+  checkServerKeyStatus,
   formatGeminiError,
   researchRoleOnline,
   tailorCv,
@@ -47,6 +49,7 @@ function loadSessions(): SavedTailorSession[] {
 
 export default function App() {
   const [apiKey, setApiKey] = useState<string>(() => localStorage.getItem(STORAGE_KEY_API) ?? '');
+  const [serverKeyConfigured, setServerKeyConfigured] = useState<boolean>(false);
   const [model, setModel] = useState<GeminiModelId>(
     () => (localStorage.getItem(STORAGE_KEY_MODEL) as GeminiModelId) || 'gemini-helium'
   );
@@ -80,6 +83,10 @@ export default function App() {
   const [sessions, setSessions] = useState<SavedTailorSession[]>(() => loadSessions());
 
   useEffect(() => {
+    void checkServerKeyStatus().then(setServerKeyConfigured);
+  }, []);
+
+  useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(sessions.slice(0, 15)));
     } catch {
@@ -87,10 +94,16 @@ export default function App() {
     }
   }, [sessions]);
 
+  const isApiReady = serverKeyConfigured || apiKey.trim().length > 0;
+
   const handleSaveApiConfig = (nextKey: string, nextModel: GeminiModelId) => {
     setApiKey(nextKey);
     setModel(nextModel);
-    localStorage.setItem(STORAGE_KEY_API, nextKey);
+    if (nextKey) {
+      localStorage.setItem(STORAGE_KEY_API, nextKey);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_API);
+    }
     localStorage.setItem(STORAGE_KEY_MODEL, nextModel);
   };
 
@@ -121,7 +134,7 @@ export default function App() {
   };
 
   const handleStartAnalysis = async () => {
-    if (!apiKey.trim()) {
+    if (!isApiReady) {
       setApiModalOpen(true);
       return;
     }
@@ -236,7 +249,7 @@ export default function App() {
             onClick={() => setStage('input')}
             className="flex items-center gap-2.5 text-left group"
           >
-            <img src="./favicon.svg" alt="Chameleon logo" className="h-9 w-9 rounded-xl shadow-xs" />
+            <img src="/favicon.svg" alt="Chameleon logo" className="h-9 w-9 rounded-xl shadow-xs" />
             <div>
               <span className="block text-base font-bold tracking-tight text-[#0B221B] leading-none">
                 Chameleon
@@ -296,13 +309,17 @@ export default function App() {
               type="button"
               onClick={() => setApiModalOpen(true)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                apiKey
+                isApiReady
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
                   : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
               }`}
             >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span>{apiKey ? model : 'Connect Gemini API'}</span>
+              {serverKeyConfigured && !apiKey ? (
+                <Server className="h-3.5 w-3.5 text-emerald-700" />
+              ) : (
+                <KeyRound className="h-3.5 w-3.5" />
+              )}
+              <span>{isApiReady ? model : 'Connect Gemini API'}</span>
             </button>
           </div>
         </div>
@@ -339,7 +356,7 @@ export default function App() {
             setRoleHint={setRoleHint}
             companyHint={companyHint}
             setCompanyHint={setCompanyHint}
-            hasApiKey={Boolean(apiKey)}
+            hasApiKey={isApiReady}
             onOpenApiModal={() => setApiModalOpen(true)}
             onStartAnalysis={() => void handleStartAnalysis()}
           />
@@ -407,14 +424,15 @@ export default function App() {
 
       {/* Footer */}
       <footer className="no-print border-t border-slate-200/80 py-5 text-center text-xs text-slate-500">
-        Chameleon — Client-side CV tailoring powered by your own Gemini API key. Your original CV
-        template stays yours; your key never touches a backend server.
+        Chameleon — Adaptive CV tailoring powered by Gemini API. Original CV template preserved; API
+        key stays securely hidden on Vercel.
       </footer>
 
       <ApiKeyModal
         isOpen={apiModalOpen}
         onClose={() => setApiModalOpen(false)}
         apiKey={apiKey}
+        serverKeyConfigured={serverKeyConfigured}
         model={model}
         onSave={handleSaveApiConfig}
         onClear={handleClearApiKey}
