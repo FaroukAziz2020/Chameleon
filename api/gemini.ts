@@ -552,6 +552,7 @@ function getTemplateInstructions(
   * If it is a Europass CV (light lavender/tinted header band, circular photo on left, purple dot bullets before section headings, CEFR language table): set \`templateArchetype = "europass"\`, \`headerStyle = "europass_soft_band"\`, \`headerBgHex = "#F5F2F7"\`, \`headerTextHex = "#1F2937"\`, \`primaryColorHex = "#4E2A64"\`, \`accentColorHex = "#6E3C8B"\`, \`sectionMarker = "dot"\`, \`hasProfilePhoto = true\`, \`photoShape = "circle"\`, \`photoPosition = "left"\`. NEVER turn a light Europass header into a dark solid banner!
   * For any other PDF: detect the TRUE \`headerBgHex\` (use "#FFFFFF" if white background!), \`headerTextHex\`, \`primaryColorHex\`, \`accentColorHex\`, \`hasProfilePhoto\`, \`photoShape\`, \`photoPosition\`, and \`sectionMarker\`.
 - If the original CV has a structured table (such as Europass LANGUAGE SKILLS with Listening / Reading / Spoken production / Spoken interaction / Writing), put that exact table inside \`section.table\` (\`headers\`, \`rows\`, \`footnote\`) instead of flattening it into bullet points!
+- **HEADER RULE (CRITICAL):** NEVER add or invent a subtitle/tagline (`headerBlock.headline`) under the candidate's name if the original CV does not have one — set `headerBlock.headline` to `""`! NEVER put the target job title under their name on Europass or any CV that only shows the candidate's name!
 - Keep \`headerBlock.contactLine\` cleanly formatted with \`Label: value | Label: value\` pairs matching the original header info.
 - Keep the visual styling and structure faithful to the original template${
         sectionOrder?.length ? ` (${JSON.stringify(sectionOrder)})` : ''
@@ -638,22 +639,33 @@ PART A — REALISTIC 100-POINT HIREABILITY AUDIT (\`audit\`):
    - **Specialized / Mid-to-Senior Professional Roles** (Software, AI, Finance, Engineering, Medicine, etc.): keep strict, realistic skill & experience calibration.
 2. Rate the original CV strictly out of 100 (\`matchScore\`) plus 4 sub-scores out of 100 (\`skillsMatch\`, \`experienceRelevance\`, \`atsAndImpact\`, \`roleBenchmarkFit\`).
 3. If the original CV is ALREADY a 90+/100 near-perfect match with zero meaningful gaps, set \`verdict = "perfect_fit"\` and \`shouldLeaveAsIs = true\`.
-4. Carefully inspect the uploaded CV's EXACT visual template and fill every field in \`detectedTemplate\` accurately (for Europass: \`europass\`, \`europass_soft_band\`, light \`#F5F2F7\` header background with dark text, purple dot markers, circular photo on left).
+4. **SMART GAP QUESTIONS RULE (CRITICAL — NEVER ASK OBVIOUS "OF COURSE YES" QUESTIONS!):**
+   - If the user is applying for this job, **AUTOMATICALLY ASSUME YES** for every basic application/logistics/attitude requirement — NEVER ask the user about them in \`gaps\`! Specifically, NEVER ask:
+     * "Are you available for the schedule / weekends / shifts / hours listed in the job?" → **ALWAYS AUTOMATIC YES** (bake it right into the CV!).
+     * "Do you have reliable transport / can you commute to the job location?" → **ALWAYS AUTOMATIC YES**!
+     * "Are you comfortable with physically active shifts / standing / cleaning / doing the core tasks of the job?" → **ALWAYS AUTOMATIC YES**!
+     * "Are you willing to learn / follow instructions / be punctual / tidy?" → **ALWAYS AUTOMATIC YES**!
+   - ONLY put a question in \`gaps\` for **REAL, NON-OBVIOUS, VERIFIABLE qualifications** that are missing from the original CV and CANNOT be assumed (for example: a required language like German that isn't on their CV, a specific driver's license, a required software/tool certification, or real past work/project achievements they might have forgotten to list). Never auto-assume or fabricate unverified languages, licenses, employers, or degrees!
+5. Carefully inspect the uploaded CV's EXACT visual template and fill every field in \`detectedTemplate\` accurately (for Europass: \`europass\`, \`europass_soft_band\`, light \`#F5F2F7\` header background with dark text, purple dot markers, circular photo on left).
 
 PART B — SMART, ROLE-TAILORED CV INSIDE THE ORIGINAL TEMPLATE (\`tailorResult\`):
-1. **CROSS-FIELD / UNRELATED-ROLE INTELLIGENCE (CRITICAL)**:
+1. **ALWAYS MAXIMIZE HIREABILITY ON THE FIRST PASS (NO EXTRA TOGGLE NEEDED)**:
+   - Automatically push the candidate's chances as high as realistically possible on the first pass: automatically affirm schedule/shift/weekend availability, physical readiness, reliability, and natural hard-to-disprove personal work-ethic traits matching the job offer!
+   - Set \`headerBlock.headline = ""\` if the original CV did not have a headline under the candidate's name (NEVER paste the target job title under their name!).
+   - Keep the tailored CV **tight and well-proportioned** so it fits cleanly (ideally **1 crisp full page** for cross-field / student roles — do NOT create extra sections that spill 2 tiny orphan lines onto a mostly blank page 2!).
+2. **CROSS-FIELD / UNRELATED-ROLE INTELLIGENCE (CRITICAL)**:
    - Check whether the candidate's existing background matches the field of the job offer OR is in a completely different field (for example: Computer Science / AI student applying to Hotel Cleaning, Housekeeping, Retail, Cafe, Delivery, or Warehouse).
    - **IF THE JOB IS IN A DIFFERENT / NON-TECHNICAL FIELD:**
      * **STOP rewriting irrelevant technical/informatics/research sections!** Do NOT keep 7 bullets about Python, SVM, ROC-AUC, LIME, DeepSeek, or AI conferences on a Hotel Cleaning CV, and NEVER awkwardly try to twist an AI paper into sounding like housekeeping!
-     * **Keep factual core sections clean and concise**: Keep \`ABOUT ME\`, \`EDUCATION AND TRAINING\` (short and clean — being a local student explains part-time/weekend availability cleanly!), \`LANGUAGE SKILLS\` (prominent — preserve exact CEFR table in \`section.table\`!), and \`SKILLS\` (completely refocused on the target job's real qualities!).
-     * **Trim or omit irrelevant technical clutter**: Remove or drastically condense irrelevant technical projects, ML papers, GitHub links, and academic informatics conferences that distract a non-tech hiring manager (keep at most 1 brief transferable teamwork/responsibility highlight if helpful, or omit purely irrelevant sections like technical \`CONFERENCES AND SEMINARS\` altogether so the CV fits cleanly on 1 sharp page!).
-     * **Boldly highlight the EXACT practical work-ethic qualities the employer hires for** in \`ABOUT ME\` and \`SKILLS\`: e.g., for hotel cleaning/housekeeping → exceptionally tidy and organized with high cleanliness & hygiene standards; strictly punctual and respectful of shift schedules and deadlines; quiet, discreet, and respectful of guest privacy; methodical eye for spotless detail; physically active, dependable, and comfortable working independently or in a team; trustworthy, polite, and professional; flexible/weekend ready.
+     * **Keep factual core sections clean and concise**: Keep \`ABOUT ME\` (naturally integrating shift/weekend availability + key work traits), \`SKILLS\` (refocused on the target job's real practical qualities!), \`LANGUAGE SKILLS\` (prominent — preserve exact CEFR table in \`section.table\`!), and \`EDUCATION AND TRAINING\` (clean & factual).
+     * **Trim or omit irrelevant technical clutter**: Remove irrelevant technical projects, ML papers, GitHub links, and academic informatics conferences so the CV stays clean, natural, and fits tightly on **1 sharp page** without trailing orphan entries on page 2!
+     * **Boldly highlight the EXACT practical work-ethic qualities the employer hires for** in \`ABOUT ME\` and \`SKILLS\`: e.g., for hotel cleaning/housekeeping → exceptionally tidy and organized with high cleanliness & hygiene standards; strictly punctual and respectful of shift schedules and deadlines; quiet, discreet, and respectful of guest privacy; methodical eye for spotless detail; physically active, dependable, and comfortable working independently or in a team; trustworthy, polite, and professional; reliably available for the required shifts.
    - **IF THE JOB IS IN THE SAME / RELATED FIELD:** Keep and sharpen all relevant technical projects, papers, metrics, and keywords strongly.
-2. **FACTUAL GUARDRAILS (ALWAYS RESPECT)**:
-   - Everyday personal work-ethic strengths (tidy, punctual, quiet/discreet, thorough, reliable, polite, organized, fast learner, physically dependable) ARE natural CV attributes — include them confidently wherever relevant to the job!
-   - NEVER fabricate verifiable hard facts (NEVER invent fake past employers, fake job titles, fake dates, fake university degrees, or fake licenses/certifications).
+3. **FACTUAL GUARDRAILS (ALWAYS RESPECT)**:
+   - Everyday personal work-ethic strengths (tidy, punctual, quiet/discreet, thorough, reliable, polite, organized, fast learner, physically dependable) and job-application readiness (schedule/shift availability) ARE automatic YES — include them confidently!
+   - NEVER fabricate verifiable hard facts (NEVER invent fake past employers, fake job titles, fake dates, fake university degrees, fake licenses/certifications, or unverified language proficiencies like German if not on the original CV).
    - Set \`interviewPrepTips\` to \`[]\`.
-3. ${getTemplateInstructions(preservedFormat)}
+4. ${getTemplateInstructions(preservedFormat)}
 
 TARGET JOB OFFER:
 """
@@ -745,7 +757,9 @@ Your job is to tailor the content inside the user's original CV template to maxi
 
 CROSS-FIELD & SCORING RULES:
 - Calibrate \`newMatchScore\` realistically to the ACTUAL hiring bar of the Target Job Offer (for entry-level / student / hospitality / cleaning / retail roles that hire for reliability, tidiness, punctuality, quiet professionalism, and availability, a well-tailored CV should realistically score 82–94/100!).
-- If the job is in a DIFFERENT / non-technical field from the CV, trim or omit purely irrelevant technical jargon/projects/conferences instead of awkwardly rewriting them, and boldly spotlight the exact traits and work habits the employer actually hires for!
+- ALWAYS assume YES for basic job logistics (shift/weekend availability, commute readiness, physical shift comfort) — never hesitate to present them positively.
+- NEVER add a \`headerBlock.headline\` subtitle under the name if the original CV did not have one (set \`headline: ""\`).
+- If the job is in a DIFFERENT / non-technical field from the CV, trim or omit purely irrelevant technical jargon/projects/conferences so the CV stays clean on 1 sharp page, and boldly spotlight the exact traits and work habits the employer actually hires for!
 - Set \`interviewPrepTips\` to \`[]\`.
 
 ${modeInstructions[mode]}

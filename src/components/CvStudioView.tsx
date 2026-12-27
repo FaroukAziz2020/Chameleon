@@ -15,12 +15,10 @@ import {
   FilePlus2,
   Globe,
   LayoutTemplate,
-  PenLine,
   Printer,
   ShieldCheck,
   Sparkles,
   Upload,
-  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -187,7 +185,6 @@ export function CvStudioView({
   const [patchedCount, setPatchedCount] = useState<number>(0);
 
   const [boostOpen, setBoostOpen] = useState(false);
-  const [boostTab, setBoostTab] = useState<'achievements' | 'stretch' | 'writing'>('achievements');
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const evidenceInputRef = useRef<HTMLInputElement>(null);
 
@@ -637,12 +634,10 @@ export function CvStudioView({
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-900">
                       <Sparkles className="h-3.5 w-3.5 text-fuchsia-600" />
                       {result.tailoringModeUsed === 'evidence_enriched'
-                        ? 'With Your Achievements'
-                        : result.tailoringModeUsed === 'plausible_stretch'
-                          ? 'Light Plausible Additions'
-                          : result.tailoringModeUsed === 'light_polish'
-                            ? 'Light Polish'
-                            : 'Writing & Skill Highlighting'}
+                        ? 'Updated With Your Details'
+                        : result.tailoringModeUsed === 'light_polish'
+                          ? 'Light Polish'
+                          : 'Tailored to Offer'}
                     </span>
                   )}
                 </>
@@ -726,208 +721,106 @@ export function CvStudioView({
               <div className="flex items-center gap-2.5">
                 <Award className="h-4 w-4 text-fuchsia-600 shrink-0" />
                 <span className="text-xs sm:text-sm font-bold text-slate-900">
-                  Want an even stronger match? Add your real achievements, upload proof, or enable light plausible additions
+                  Have missing skills, languages, or achievements to add? Answer below or upload proof
                 </span>
               </div>
               <span className="inline-flex items-center gap-1 text-xs font-bold text-violet-700">
-                {boostOpen ? 'Hide options' : 'Customize / Boost'}
+                {boostOpen ? 'Hide' : 'Add Details'}
                 {boostOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
               </span>
             </button>
 
             {boostOpen && (
-              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/60 p-5 space-y-5">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setBoostTab('achievements')}
-                    className={`rounded-xl border-2 p-3.5 text-left transition ${
-                      boostTab === 'achievements'
-                        ? 'border-emerald-500 bg-white shadow-xs'
-                        : 'border-slate-200 bg-white/60 hover:border-emerald-300'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <Award className="h-4 w-4 text-emerald-600" />
-                      Add Real Achievements
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Answer missing gaps or upload certificates/PDFs.
-                    </p>
-                  </button>
+              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/60 p-5 space-y-4">
+                {audit.gaps.map((gap) => (
+                  <div key={gap.id} className="rounded-xl bg-white p-3.5 border border-slate-200 space-y-1.5">
+                    <label htmlFor={`gap-${gap.id}`} className="block text-xs font-bold text-slate-900">
+                      {gap.questionForUser}
+                    </label>
+                    <p className="text-[11px] text-slate-500">Hint: {gap.suggestedEvidenceHint}</p>
+                    <textarea
+                      id={`gap-${gap.id}`}
+                      rows={2}
+                      value={gapAnswers[gap.id] ?? ''}
+                      onChange={(e) =>
+                        setGapAnswers((prev) => ({ ...prev, [gap.id]: e.target.value }))
+                      }
+                      placeholder="Add your answer, level, experience, or achievement..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50/50 p-2 text-xs text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                ))}
 
-                  <button
-                    type="button"
-                    onClick={() => setBoostTab('stretch')}
-                    className={`rounded-xl border-2 p-3.5 text-left transition ${
-                      boostTab === 'stretch'
-                        ? 'border-amber-500 bg-white shadow-xs'
-                        : 'border-slate-200 bg-white/60 hover:border-amber-300'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <Wand2 className="h-4 w-4 text-amber-600" />
-                      Light Plausible Additions
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Subtle, hard-to-disprove skill &amp; workflow touches.
-                    </p>
-                  </button>
+                <textarea
+                  rows={2}
+                  value={generalAchievementNote}
+                  onChange={(e) => setGeneralAchievementNote(e.target.value)}
+                  placeholder="Any other achievements, languages, certificates, or details to include..."
+                  className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none"
+                />
 
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => evidenceInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 transition"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" />
+                      Upload Proof Files (PDF, DOCX, Images)
+                    </button>
+                    <input
+                      ref={evidenceInputRef}
+                      type="file"
+                      multiple
+                      accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleEvidenceUpload(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setBoostTab('writing')}
-                    className={`rounded-xl border-2 p-3.5 text-left transition ${
-                      boostTab === 'writing'
-                        ? 'border-cyan-500 bg-white shadow-xs'
-                        : 'border-slate-200 bg-white/60 hover:border-cyan-300'
-                    }`}
+                    onClick={() => {
+                      setBoostOpen(false);
+                      onRetailor('evidence_enriched');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl chameleon-gradient px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:brightness-105 transition"
                   >
-                    <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <PenLine className="h-4 w-4 text-cyan-600" />
-                      Writing &amp; Highlighting Only
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Zero added claims — pure wording &amp; ATS polish.
-                    </p>
+                    <Upload className="h-3.5 w-3.5" />
+                    Update CV With My Details
                   </button>
                 </div>
 
-                {boostTab === 'achievements' && (
-                  <div className="space-y-4">
-                    {audit.gaps.map((gap) => (
-                      <div key={gap.id} className="rounded-xl bg-white p-3.5 border border-slate-200 space-y-1.5">
-                        <label htmlFor={`gap-${gap.id}`} className="block text-xs font-bold text-slate-900">
-                          {gap.questionForUser}
-                        </label>
-                        <p className="text-[11px] text-slate-500">Hint: {gap.suggestedEvidenceHint}</p>
-                        <textarea
-                          id={`gap-${gap.id}`}
-                          rows={2}
-                          value={gapAnswers[gap.id] ?? ''}
-                          onChange={(e) =>
-                            setGapAnswers((prev) => ({ ...prev, [gap.id]: e.target.value }))
-                          }
-                          placeholder="Describe your achievement, project, metric, or coursework..."
-                          className="w-full rounded-lg border border-slate-200 bg-slate-50/50 p-2 text-xs text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                        />
-                      </div>
-                    ))}
+                {evidenceError && (
+                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                    {evidenceError}
+                  </p>
+                )}
 
-                    <textarea
-                      rows={2}
-                      value={generalAchievementNote}
-                      onChange={(e) => setGeneralAchievementNote(e.target.value)}
-                      placeholder="Any other achievements, metrics, awards, or links to include..."
-                      className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none"
-                    />
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                {evidenceFiles.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {evidenceFiles.map((f) => (
+                      <div
+                        key={f.id}
+                        className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-xs text-slate-800"
+                      >
+                        <span className="font-medium truncate max-w-[180px]">{f.name}</span>
+                        <span className="text-slate-400">{formatFileSize(f.sizeBytes)}</span>
                         <button
                           type="button"
-                          onClick={() => evidenceInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 transition"
+                          onClick={() =>
+                            setEvidenceFiles((prev) => prev.filter((item) => item.id !== f.id))
+                          }
+                          className="text-slate-400 hover:text-rose-600"
+                          aria-label={`Remove ${f.name}`}
                         >
-                          <FilePlus2 className="h-3.5 w-3.5" />
-                          Upload Proof Files (PDF, DOCX, Images)
+                          <X className="h-3.5 w-3.5" />
                         </button>
-                        <input
-                          ref={evidenceInputRef}
-                          type="file"
-                          multiple
-                          accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"
-                          className="hidden"
-                          onChange={(e) => {
-                            void handleEvidenceUpload(e.target.files);
-                            e.target.value = '';
-                          }}
-                        />
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBoostOpen(false);
-                          onRetailor('evidence_enriched');
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl chameleon-gradient px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:brightness-105 transition"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        Re-Tailor With My Achievements
-                      </button>
-                    </div>
-
-                    {evidenceError && (
-                      <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                        {evidenceError}
-                      </p>
-                    )}
-
-                    {evidenceFiles.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {evidenceFiles.map((f) => (
-                          <div
-                            key={f.id}
-                            className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-xs text-slate-800"
-                          >
-                            <span className="font-medium truncate max-w-[180px]">{f.name}</span>
-                            <span className="text-slate-400">{formatFileSize(f.sizeBytes)}</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEvidenceFiles((prev) => prev.filter((item) => item.id !== f.id))
-                              }
-                              className="text-slate-400 hover:text-rose-600"
-                              aria-label={`Remove ${f.name}`}
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {boostTab === 'stretch' && (
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
-                    <p className="text-xs text-amber-950 leading-relaxed">
-                      Bridges missing requirements with subtle, realistic, hard-to-disprove details
-                      (adjacent tool familiarity, workflow habits, modest framing) while{' '}
-                      <strong>never</strong> inventing verifiable facts like employers, dates, degrees,
-                      or credential IDs. Every light addition is highlighted for your review.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBoostOpen(false);
-                        onRetailor('plausible_stretch');
-                      }}
-                      className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-amber-700 transition"
-                    >
-                      <Wand2 className="h-3.5 w-3.5" />
-                      Re-Tailor With Light Additions
-                    </button>
-                  </div>
-                )}
-
-                {boostTab === 'writing' && (
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-xl border border-cyan-200 bg-cyan-50/70 p-4">
-                    <p className="text-xs text-cyan-950 leading-relaxed">
-                      Strict factual mode: zero added claims. Sharpens wording, aligns ATS keywords,
-                      and brings your strongest matching skills forward inside your original template.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBoostOpen(false);
-                        onRetailor('writing_only');
-                      }}
-                      className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 transition"
-                    >
-                      <PenLine className="h-3.5 w-3.5" />
-                      Re-Tailor (Writing Only)
-                    </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -1107,14 +1000,6 @@ export function CvStudioView({
                                       >
                                         {result.headerBlock.fullName}
                                       </h1>
-                                      {result.headerBlock.headline && (
-                                        <p
-                                          className="text-xs font-medium mt-0.5"
-                                          style={{ color: accentColor }}
-                                        >
-                                          {result.headerBlock.headline}
-                                        </p>
-                                      )}
                                     </div>
                                     {result.headerBlock.contactLine && (
                                       <div className="text-[11px] leading-[1.6] text-slate-800">
