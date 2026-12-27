@@ -1,18 +1,30 @@
 # Chameleon — Adaptive CV Tailor
 
-Chameleon is a web app powered by the **Gemini Interactions API** (`@google/genai`) with **live Google Search grounding** that rates your CV out of 100, preserves your **original CV template**, and edits only the content to fit any job offer.
+> **Try it live:** [chameleon-jobs.vercel.app](https://chameleon-jobs.vercel.app)
 
-## Deploy for Free on Vercel (with Hidden Gemini API Key)
-1. Push this repository to your GitHub (`Chameleon`).
-2. Go to [vercel.com/new](https://vercel.com/new) (Hobby plan is free), import your `Chameleon` GitHub repo.
-3. Under **Environment Variables**, add:
-   - **Name:** `GEMINI_API_KEY`
-   - **Value:** your key from [Google AI Studio](https://aistudio.google.com/apikey)
-4. Click **Deploy** — Vercel hosts both the frontend and the serverless `/api/gemini` backend, keeping your key 100% hidden from the browser and out of GitHub.
+**Chameleon** is an AI-powered web application that researches live hiring expectations for any job offer, rates how well your CV fits out of 100, and tailors your CV while preserving your original template.
 
-## Local Development
-Create a gitignored `api_key.txt` (containing just your Gemini API key) OR `.env.local` (`GEMINI_API_KEY=...`) in the project root, then run:
-```bash
-npm install
-npm run dev
-```
+---
+
+## Key Features
+
+- **Live Reddit & Web Hiring Research** — Searches `r/resumes`, role-specific subreddits, and online recruiter guides in real time via Google Search grounding, surfacing clickable sources and role-specific resume consensus.
+- **100-Point Fit Rating** — Evaluates your CV out of 100 across four pillars (*Skills Match*, *Experience Relevance*, *ATS & Impact*, and *Role Benchmark Fit*), advising you to leave your CV untouched when it is already a strong match.
+- **Original Template Preservation** — Edits only the information inside your CV without replacing your layout:
+  - `.docx` — In-place OpenXML patching preserving fonts, tables, columns, colors, and margins
+  - `.tex` — Preserves LaTeX preambles, packages, and macros
+  - `.pdf` — Visually analyzes and replicates your layout, colors, and section order
+  - `.txt` / `.md` — Keeps your original headings and structure intact
+- **Interactive Gap Tailoring** — Identifies missing requirements and lets you add supporting achievements or proof files, optimize through writing & skill highlighting, or apply light, reviewable additions.
+- **Transparent Diff & Export Studio** — Displays every Before → After change with interview talking points, inline editing, and one-click `.docx`, `.pdf`, `.tex`, and plain-text exports.
+
+## Tech Stack
+
+- **Frontend:** React, TypeScript, Vite, Tailwind CSS
+- **Backend:** Vercel Serverless Functions (`/api/gemini`)
+- **AI Engine:** Google Gemini Interactions API (`@google/genai`) with Google Search grounding & multimodal PDF understanding
+- **Document Engine:** `JSZip`, `mammoth`, `docx`
+
+---
+
+Created by **[Farouk Aziz](https://github.com/FaroukAziz2020)** · Try the live app at **[chameleon-jobs.vercel.app](https://chameleon-jobs.vercel.app)**
