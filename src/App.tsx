@@ -58,11 +58,18 @@ export default function App() {
       setStatusMessage(
         'Researching your target role across online hiring guides and community insights...'
       );
+      const researchStart = Date.now();
       const research = await researchRoleOnline({
         jobOffer,
         roleHint,
         companyHint,
       });
+
+      // Keep the Research phase visible long enough for a smooth, clear step transition
+      const elapsed = Date.now() - researchStart;
+      if (elapsed < 1200) {
+        await new Promise((r) => setTimeout(r, 1200 - elapsed));
+      }
 
       setResearchReport(research.rawReport);
       setSources(research.sources);

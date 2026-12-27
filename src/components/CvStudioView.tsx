@@ -285,16 +285,13 @@ export function CvStudioView({
 
   const handleDownloadPrimaryDocx = async () => {
     if (!result) return;
-    const slug = `${result.headerBlock.fullName || 'CV'}_${audit.roleTitle}`
-      .replace(/[^a-z0-9]+/gi, '_')
-      .replace(/^_+|_+$/g, '');
     if (isDocxInPlace && patchedDocxBlob) {
-      triggerBlobDownload(patchedDocxBlob, `${slug}_Tailored.docx`);
+      triggerBlobDownload(patchedDocxBlob, 'CV.docx');
       return;
     }
     setDownloadingDocx(true);
     try {
-      await downloadReplicaDocx(result, tpl, `${slug}_Tailored`);
+      await downloadReplicaDocx(result, tpl, 'CV');
     } finally {
       setDownloadingDocx(false);
     }
@@ -304,10 +301,19 @@ export function CvStudioView({
     if (!result) return;
     const ext = isLatexInPlace ? 'tex' : 'txt';
     const mime = isLatexInPlace ? 'text/x-tex;charset=utf-8' : 'text/plain;charset=utf-8';
-    const slug = `${result.headerBlock.fullName || 'CV'}_${audit.roleTitle}`
-      .replace(/[^a-z0-9]+/gi, '_')
-      .replace(/^_+|_+$/g, '');
-    downloadTextFile(sectionsToPlainText(result), `${slug}_Tailored.${ext}`, mime);
+    downloadTextFile(sectionsToPlainText(result), `CV.${ext}`, mime);
+  };
+
+  const handlePrintPdf = () => {
+    const prevTitle = document.title;
+    document.title = 'CV';
+    const restore = () => {
+      document.title = prevTitle;
+      window.removeEventListener('afterprint', restore);
+    };
+    window.addEventListener('afterprint', restore);
+    window.print();
+    setTimeout(restore, 2000);
   };
 
   const updateDocxReplacement = (idx: number, nextNewText: string) => {
@@ -594,7 +600,7 @@ export function CvStudioView({
             {!isLatexInPlace && (
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={handlePrintPdf}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
                   isDocxInPlace
                     ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -602,7 +608,7 @@ export function CvStudioView({
                 }`}
               >
                 <Printer className="h-3.5 w-3.5" />
-                Print / Save PDF
+                Save CV (PDF)
               </button>
             )}
           </div>
@@ -1143,7 +1149,7 @@ export function CvStudioView({
                         )}
 
                         <div
-                          className={`py-6 space-y-5 ${
+                          className={`${isTwoCol ? 'py-6 space-y-5' : 'pt-4 pb-1'} ${
                             isEuropass ? 'px-7 sm:px-9 europass-print-pad' : 'px-7 sm:px-10'
                           }`}
                         >
@@ -1169,14 +1175,24 @@ export function CvStudioView({
                                 </div>
                               )}
                             </div>
-                          ) : (
-                            <div className="space-y-4">
-                              {result.sections.map((sec, idx) => renderSectionBlock(sec, idx))}
-                            </div>
-                          )}
+                          ) : null}
                         </div>
                       </td>
                     </tr>
+                    {!isTwoCol &&
+                      result.sections.map((sec, idx) => (
+                        <tr key={`sec-row-${sec.heading}-${idx}`} className="cv-section-row">
+                          <td
+                            className={`pb-4 ${
+                              isEuropass
+                                ? 'px-7 sm:px-9 europass-print-pad'
+                                : 'px-7 sm:px-10 print-page-body'
+                            }`}
+                          >
+                            {renderSectionBlock(sec, idx)}
+                          </td>
+                        </tr>
+                      ))}
                   </tbody>
                   <tfoot className="hidden print:table-footer-group">
                     <tr>
@@ -1217,25 +1233,25 @@ export function CvStudioView({
             )}
 
             <div
-              className={`rounded-3xl border p-5 space-y-2 ${
+              className={`rounded-3xl border p-5 space-y-2.5 ${
                 subtleAdditionCount > 0
-                  ? 'border-amber-200 bg-amber-50/70'
-                  : 'border-emerald-200 bg-emerald-50/70'
+                  ? 'border-amber-300/90 bg-amber-50/80'
+                  : 'border-violet-200 bg-violet-50/70'
               }`}
             >
               <h3
                 className={`text-sm font-bold flex items-center gap-2 ${
-                  subtleAdditionCount > 0 ? 'text-amber-950' : 'text-emerald-950'
+                  subtleAdditionCount > 0 ? 'text-amber-950' : 'text-violet-950'
                 }`}
               >
                 <ShieldCheck
                   className={`h-4 w-4 ${
-                    subtleAdditionCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    subtleAdditionCount > 0 ? 'text-amber-700' : 'text-violet-700'
                   }`}
                 />
                 {subtleAdditionCount > 0
-                  ? `Review Note (${subtleAdditionCount} Light Addition${subtleAdditionCount === 1 ? '' : 's'})`
-                  : 'Truthfulness Check'}
+                  ? `Subtle Boosts Added (${subtleAdditionCount}) — Review Before Sending`
+                  : 'Subtle Boosts & Review Notes'}
               </h3>
               <p className="text-xs text-slate-800/90 leading-relaxed">{result.transparencyReport}</p>
             </div>

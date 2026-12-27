@@ -117,15 +117,16 @@ async function createInteractionWithResilience(
 }
 
 /**
- * Free fallback research fetcher that queries public community resume discussions directly
+ * Fetches live web & community resume advice (DuckDuckGo web results + Reddit resume threads)
  * without consuming Gemini API quota or triggering Free-Tier grounding errors.
  */
-async function fetchPublicCommunityResearch(queryText: string): Promise<{
+async function fetchLiveWebAndCommunityResearch(queryText: string): Promise<{
   snippetsText: string;
   sources: CitationSource[];
 }> {
   const cleanQuery = queryText
-    .replace(/[^\w\s+-]/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s+-]/gu, ' ')
     .split(/\s+/)
     .filter((w) => w.length > 2)
     .slice(0, 6)
@@ -133,56 +134,107 @@ async function fetchPublicCommunityResearch(queryText: string): Promise<{
 
   if (!cleanQuery) return { snippetsText: '', sources: [] };
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const url = `https://www.reddit.com/r/resumes+EngineeringResumes+jobs+cscareerquestions/search.json?q=${encodeURIComponent(
-      `${cleanQuery} resume OR cv`
-    )}&restrict_sr=1&sort=relevance&limit=6`;
+  const sources: CitationSource[] = [];
+  const lines: string[] = [];
+  const seenUrls = new Set<string>();
 
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'ChameleonCVResearch/1.0',
-        Accept: 'application/json',
-      },
-    });
-    clearTimeout(timer);
-
-    if (!res.ok) return { snippetsText: '', sources: [] };
-    const json = (await res.json()) as {
-      data?: {
-        children?: Array<{
-          data?: { title?: string; selftext?: string; permalink?: string; subreddit?: string };
-        }>;
-      };
-    };
-
-    const posts = json.data?.children ?? [];
-    const sources: CitationSource[] = [];
-    const lines: string[] = [];
-
-    for (const post of posts) {
-      const d = post.data;
-      if (!d?.title || !d.permalink) continue;
-      const fullUrl = `https://www.reddit.com${d.permalink}`;
-      sources.push({
-        title: d.title.slice(0, 90),
-        url: fullUrl,
-        domain: 'reddit.com',
-        isReddit: true,
-      });
-      const excerpt = (d.selftext ?? '').replace(/\s+/g, ' ').slice(0, 260);
-      lines.push(`- [${d.subreddit ?? 'community'}] ${d.title}${excerpt ? `: ${excerpt}` : ''}`);
+  const addSource = (title: string, url: string, snippet: string, tag: string) => {
+    if (!url || !url.startsWith('http') || seenUrls.has(url)) return;
+    seenUrls.add(url);
+    let domain = url;
+    try {
+      domain = new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      // keep raw
     }
+    sources.push({
+      title: title.slice(0, 90),
+      url,
+      domain,
+      isReddit: domain.includes('reddit.com'),
+    });
+    lines.push(`- [${tag}] ${title}${snippet ? `: ${snippet.slice(0, 240)}` : ''}`);
+  };
 
-    return {
-      snippetsText: lines.join('\n'),
-      sources,
-    };
-  } catch {
-    return { snippetsText: '', sources: [] };
-  }
+  // Run Reddit community search + DuckDuckGo web search in parallel
+  await Promise.allSettled([
+    (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const url = `https://www.reddit.com/r/resumes+EngineeringResumes+jobs+cscareerquestions/search.json?q=${encodeURIComponent(
+          `${cleanQuery} resume OR cv`
+        )}&restrict_sr=1&sort=relevance&limit=5`;
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ChameleonCV/1.0',
+            Accept: 'application/json',
+          },
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          data?: {
+            children?: Array<{
+              data?: { title?: string; selftext?: string; permalink?: string; subreddit?: string };
+            }>;
+          };
+        };
+        for (const post of json.data?.children ?? []) {
+          const d = post.data;
+          if (!d?.title || !d.permalink) continue;
+          addSource(
+            d.title,
+            `https://www.reddit.com${d.permalink}`,
+            (d.selftext ?? '').replace(/\s+/g, ' ').trim(),
+            d.subreddit ?? 'community'
+          );
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    })(),
+    (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(
+          `${cleanQuery} CV resume tips what employers look for`
+        )}`;
+        const res = await fetch(ddgUrl, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            Accept: 'text/html',
+          },
+        });
+        if (!res.ok) return;
+        const html = await res.text();
+        const resultRegex =
+          /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/gi;
+        let match: RegExpExecArray | null;
+        let count = 0;
+        while ((match = resultRegex.exec(html)) !== null && count < 5) {
+          let href = match[1];
+          const uddg = href.match(/uddg=([^&]+)/);
+          if (uddg) href = decodeURIComponent(uddg[1]);
+          const title = match[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+          const snippet = (match[3] ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+          if (title && href.startsWith('http')) {
+            addSource(title, href, snippet, 'web');
+            count++;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    })(),
+  ]);
+
+  return {
+    snippetsText: lines.join('\n'),
+    sources: sources.slice(0, 8),
+  };
 }
 
 async function resolveJobOfferText(rawJobOffer: string): Promise<string> {
@@ -553,7 +605,7 @@ function getTemplateInstructions(
   * If it is a Europass CV (light lavender/tinted header band, circular photo on left, purple dot bullets before section headings, CEFR language table): set \`templateArchetype = "europass"\`, \`headerStyle = "europass_soft_band"\`, \`headerBgHex = "#F5F2F7"\`, \`headerTextHex = "#1F2937"\`, \`primaryColorHex = "#4E2A64"\`, \`accentColorHex = "#6E3C8B"\`, \`sectionMarker = "dot"\`, \`hasProfilePhoto = true\`, \`photoShape = "circle"\`, \`photoPosition = "left"\`. NEVER turn a light Europass header into a dark solid banner!
   * For any other PDF: detect the TRUE \`headerBgHex\` (use "#FFFFFF" if white background!), \`headerTextHex\`, \`primaryColorHex\`, \`accentColorHex\`, \`hasProfilePhoto\`, \`photoShape\`, \`photoPosition\`, and \`sectionMarker\`.
 - If the original CV has a structured table (such as Europass LANGUAGE SKILLS with Listening / Reading / Spoken production / Spoken interaction / Writing), put that exact table inside \`section.table\` (\`headers\`, \`rows\`, \`footnote\`) instead of flattening it into bullet points!
-- **HEADER RULE (CRITICAL):** NEVER add or invent a subtitle/tagline (`headerBlock.headline`) under the candidate's name if the original CV does not have one — set `headerBlock.headline` to `""`! NEVER put the target job title under their name on Europass or any CV that only shows the candidate's name!
+- **HEADER RULE (CRITICAL):** NEVER add or invent a subtitle/tagline (\`headerBlock.headline\`) under the candidate's name if the original CV does not have one — set \`headerBlock.headline\` to \`""\`! NEVER put the target job title under their name on Europass or any CV that only shows the candidate's name!
 - Keep \`headerBlock.contactLine\` cleanly formatted with \`Label: value | Label: value\` pairs matching the original header info.
 - Keep the visual styling and structure faithful to the original template${
         sectionOrder?.length ? ` (${JSON.stringify(sectionOrder)})` : ''
@@ -589,7 +641,7 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ ok: true, reply: text.trim() });
     }
 
-    // Fast, zero-error live community research (does not burn Free-Tier quota or trigger 429 grounding errors)
+    // Live web & community research + job URL resolution
     if (action === 'research') {
       const rawJobOffer = String(body.jobOffer ?? '');
       const roleHint = String(body.roleHint ?? '');
@@ -599,15 +651,16 @@ export async function POST(request: Request): Promise<Response> {
         roleHint ||
         jobOffer
           .replace(/\[FETCHED FROM JOB OFFER URL:[^\]]+\]/i, '')
+          .replace(/https?:\/\/\S+/gi, ' ')
           .split('\n')[0]
           ?.slice(0, 80) ||
-        'resume tips';
-      const community = await fetchPublicCommunityResearch(fallbackQuery);
+        'CV tips';
+      const research = await fetchLiveWebAndCommunityResearch(fallbackQuery);
       return Response.json({
-        rawReport: community.snippetsText
-          ? `Live community hiring discussions gathered for "${fallbackQuery}":\n${community.snippetsText}`
+        rawReport: research.snippetsText
+          ? `Live web & community hiring research gathered for "${fallbackQuery}":\n${research.snippetsText}`
           : `Hiring benchmark context derived directly from job offer for "${fallbackQuery}".`,
-        sources: community.sources,
+        sources: research.sources,
         searchQueries: [fallbackQuery],
       });
     }
@@ -650,22 +703,27 @@ PART A — REALISTIC 100-POINT HIREABILITY AUDIT (\`audit\`):
 5. Carefully inspect the uploaded CV's EXACT visual template and fill every field in \`detectedTemplate\` accurately (for Europass: \`europass\`, \`europass_soft_band\`, light \`#F5F2F7\` header background with dark text, purple dot markers, circular photo on left).
 
 PART B — SMART, ROLE-TAILORED CV INSIDE THE ORIGINAL TEMPLATE (\`tailorResult\`):
-1. **ALWAYS MAXIMIZE HIREABILITY ON THE FIRST PASS (NO EXTRA TOGGLE NEEDED)**:
-   - Automatically push the candidate's chances as high as realistically possible on the first pass: automatically affirm schedule/shift/weekend availability, physical readiness, reliability, and natural hard-to-disprove personal work-ethic traits matching the job offer!
+1. **ALWAYS MAXIMIZE HIREABILITY ON THE FIRST PASS (WITH SUBTLE, HARD-TO-DISPROVE BOOSTS)**:
+   - The user explicitly wants Chameleon to **proactively add subtle, realistic, hard-to-disprove boosts** that bridge missing requirements and meaningfully increase interview odds — WITHOUT going overboard or fabricating facts that can be caught in a background check or live test!
+   - **WHAT TO BOOST SUBTLY (HARD TO DISPROVE & HIGH VALUE):**
+     * **Everyday work-ethic & practical familiarity**: e.g., for hotel cleaning/housekeeping → hands-on familiarity with structured room-turnover routines, bathroom/sanitary hygiene standards, linen changing, minibar & guest-supply checks, and maintaining spotless shared/living spaces; strict punctuality, quiet/discreet guest-respectful professionalism, physical stamina, and full shift/weekend availability.
+     * **For tech / corporate / specialized roles**: plausible, hard-to-disprove workflow habits and closely adjacent skills inside existing projects/skills (e.g., Git collaboration, code reviews, Agile sprints, unit testing, documentation, performance profiling, SQL/REST basics, stakeholder coordination) proportional to their real level.
+   - **STRICT BOUNDARIES (NEVER FABRICATE EASILY-CAUGHT HARD FACTS):**
+     * NEVER invent fake employers/companies, fake job titles, fake employment dates, fake university degrees/GPAs, fake official certifications/licenses, or a spoken language they cannot speak in a live interview (like claiming B2 German when they don't speak German).
+   - **TRANSPARENCY FOR THE USER (CRITICAL):**
+     * Tag every subtle boost in \`changesMade\` with \`tag: "plausible_addition"\` and \`isSubtleAddition: true\`.
+     * Set \`tailoringModeUsed = "plausible_stretch"\` whenever you included subtle boosts.
+     * In \`transparencyReport\`, **explicitly tell the user which subtle, hard-to-disprove boosts you added to maximize their chances** (and briefly note any verifiable requirement you intentionally left out, like an unlisted language, so they know what to expect!). Do NOT write a generic "nothing was invented" lecture — make it actionable!
    - Set \`headerBlock.headline = ""\` if the original CV did not have a headline under the candidate's name (NEVER paste the target job title under their name!).
-   - Keep the tailored CV **tight and well-proportioned** so it fits cleanly (ideally **1 crisp full page** for cross-field / student roles — do NOT create extra sections that spill 2 tiny orphan lines onto a mostly blank page 2!).
+   - **PAGE LIMIT (MAX 2 PAGES):** Target **1 to 2 pages maximum** (never exceed 2 pages). For cross-field / student roles where technical clutter is trimmed, aim for **1 clean full page** so 2 stray lines don't dangle awkwardly on a mostly blank page 2; for technical/experienced roles with lots of relevant projects, use up to **2 well-balanced pages**.
 2. **CROSS-FIELD / UNRELATED-ROLE INTELLIGENCE (CRITICAL)**:
    - Check whether the candidate's existing background matches the field of the job offer OR is in a completely different field (for example: Computer Science / AI student applying to Hotel Cleaning, Housekeeping, Retail, Cafe, Delivery, or Warehouse).
    - **IF THE JOB IS IN A DIFFERENT / NON-TECHNICAL FIELD:**
      * **STOP rewriting irrelevant technical/informatics/research sections!** Do NOT keep 7 bullets about Python, SVM, ROC-AUC, LIME, DeepSeek, or AI conferences on a Hotel Cleaning CV, and NEVER awkwardly try to twist an AI paper into sounding like housekeeping!
-     * **Keep factual core sections clean and concise**: Keep \`ABOUT ME\` (naturally integrating shift/weekend availability + key work traits), \`SKILLS\` (refocused on the target job's real practical qualities!), \`LANGUAGE SKILLS\` (prominent — preserve exact CEFR table in \`section.table\`!), and \`EDUCATION AND TRAINING\` (clean & factual).
-     * **Trim or omit irrelevant technical clutter**: Remove irrelevant technical projects, ML papers, GitHub links, and academic informatics conferences so the CV stays clean, natural, and fits tightly on **1 sharp page** without trailing orphan entries on page 2!
-     * **Boldly highlight the EXACT practical work-ethic qualities the employer hires for** in \`ABOUT ME\` and \`SKILLS\`: e.g., for hotel cleaning/housekeeping → exceptionally tidy and organized with high cleanliness & hygiene standards; strictly punctual and respectful of shift schedules and deadlines; quiet, discreet, and respectful of guest privacy; methodical eye for spotless detail; physically active, dependable, and comfortable working independently or in a team; trustworthy, polite, and professional; reliably available for the required shifts.
-   - **IF THE JOB IS IN THE SAME / RELATED FIELD:** Keep and sharpen all relevant technical projects, papers, metrics, and keywords strongly.
-3. **FACTUAL GUARDRAILS (ALWAYS RESPECT)**:
-   - Everyday personal work-ethic strengths (tidy, punctual, quiet/discreet, thorough, reliable, polite, organized, fast learner, physically dependable) and job-application readiness (schedule/shift availability) ARE automatic YES — include them confidently!
-   - NEVER fabricate verifiable hard facts (NEVER invent fake past employers, fake job titles, fake dates, fake university degrees, fake licenses/certifications, or unverified language proficiencies like German if not on the original CV).
-   - Set \`interviewPrepTips\` to \`[]\`.
+     * **Keep factual core sections clean and concise**: Keep \`ABOUT ME\` (naturally integrating shift/weekend availability + key work traits), \`SKILLS\` (refocused on the target job's real practical qualities & subtle hands-on habits!), \`LANGUAGE SKILLS\` (prominent — preserve exact CEFR table in \`section.table\`!), and \`EDUCATION AND TRAINING\` (clean & factual).
+     * **Trim or omit irrelevant technical clutter**: Remove irrelevant technical projects, ML papers, GitHub links, and academic informatics conferences so the CV stays clean, natural, and well-proportioned (1 crisp page instead of spilling 2 lines onto page 2!).
+   - **IF THE JOB IS IN THE SAME / RELATED FIELD:** Keep and sharpen all relevant technical projects, papers, metrics, and keywords strongly across up to 2 full pages.
+3. Set \`interviewPrepTips\` to \`[]\`.
 4. ${getTemplateInstructions(preservedFormat)}
 
 TARGET JOB OFFER:
@@ -758,9 +816,9 @@ Your job is to tailor the content inside the user's original CV template to maxi
 
 CROSS-FIELD & SCORING RULES:
 - Calibrate \`newMatchScore\` realistically to the ACTUAL hiring bar of the Target Job Offer (for entry-level / student / hospitality / cleaning / retail roles that hire for reliability, tidiness, punctuality, quiet professionalism, and availability, a well-tailored CV should realistically score 82–94/100!).
-- ALWAYS assume YES for basic job logistics (shift/weekend availability, commute readiness, physical shift comfort) — never hesitate to present them positively.
+- ALWAYS assume YES for basic job logistics (shift/weekend availability, commute readiness, physical shift comfort) and include subtle, realistic, hard-to-disprove practical boosts while NEVER fabricating verifiable hard facts (fake employers, fake degrees, fake dates, fake official licenses, or unverified spoken languages). Clearly list every subtle boost in \`transparencyReport\` and mark it with \`isSubtleAddition: true\`.
 - NEVER add a \`headerBlock.headline\` subtitle under the name if the original CV did not have one (set \`headline: ""\`).
-- If the job is in a DIFFERENT / non-technical field from the CV, trim or omit purely irrelevant technical jargon/projects/conferences so the CV stays clean on 1 sharp page, and boldly spotlight the exact traits and work habits the employer actually hires for!
+- Keep total CV length to **2 pages maximum** (1 crisp full page for concise/cross-field roles without dangling 2-line overflow; up to 2 balanced pages for richer technical roles).
 - Set \`interviewPrepTips\` to \`[]\`.
 
 ${modeInstructions[mode]}

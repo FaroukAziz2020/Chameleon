@@ -150,6 +150,11 @@
     padding-right: 12mm !important;
   }
 
+  .cv-section-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
   .cv-section-heading {
     break-after: avoid;
     page-break-after: avoid;
