@@ -6,8 +6,6 @@ import type {
   WebResearchOutput,
 } from '../types';
 
-const LOCKED_MODEL = 'gemini-helium';
-
 function serializeAttachment(att: UploadedAttachment | null) {
   if (!att) return null;
   return {
@@ -24,7 +22,7 @@ async function callGeminiApi<T>(payload: Record<string, unknown>): Promise<T> {
   const res = await fetch('/api/gemini', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...payload, model: LOCKED_MODEL }),
+    body: JSON.stringify(payload),
   });
 
   const text = await res.text();
@@ -48,8 +46,8 @@ async function callGeminiApi<T>(payload: Record<string, unknown>): Promise<T> {
 export function formatGeminiError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
-  if (lower.includes('429') || lower.includes('quota') || lower.includes('rate')) {
-    return 'Rate limit reached right now. Please wait a few seconds and try again.';
+  if (lower.includes('429') || lower.includes('quota') || lower.includes('resource_exhausted')) {
+    return `Gemini API quota limit reached on your Google AI Studio project. Check https://aistudio.google.com/rate-limit or enable your Student Pro credits. (${msg.slice(0, 140)})`;
   }
   return msg;
 }
@@ -67,15 +65,14 @@ export async function researchRoleOnline(params: {
   });
 }
 
-export async function auditCvFit(params: {
-  cvText: string;
-  cvAttachment: UploadedAttachment | null;
+export async function analyzeAndTailorCv(params: {
+  cvAttachment: UploadedAttachment;
   jobOffer: string;
   researchReport: string;
-}): Promise<FitAuditResult> {
-  return callGeminiApi<FitAuditResult>({
-    action: 'audit',
-    cvText: params.cvText,
+}): Promise<{ audit: FitAuditResult; tailorResult: TailorResult }> {
+  return callGeminiApi<{ audit: FitAuditResult; tailorResult: TailorResult }>({
+    action: 'analyze_and_tailor',
+    cvText: '',
     cvAttachment: serializeAttachment(params.cvAttachment),
     jobOffer: params.jobOffer,
     researchReport: params.researchReport,
@@ -83,8 +80,7 @@ export async function auditCvFit(params: {
 }
 
 export async function tailorCv(params: {
-  cvText: string;
-  cvAttachment: UploadedAttachment | null;
+  cvAttachment: UploadedAttachment;
   jobOffer: string;
   researchReport: string;
   audit: FitAuditResult;
@@ -95,7 +91,7 @@ export async function tailorCv(params: {
 }): Promise<TailorResult> {
   return callGeminiApi<TailorResult>({
     action: 'tailor',
-    cvText: params.cvText,
+    cvText: '',
     cvAttachment: serializeAttachment(params.cvAttachment),
     jobOffer: params.jobOffer,
     researchReport: params.researchReport,

@@ -4,11 +4,8 @@ import { GoogleGenAI } from '@google/genai';
 
 export const maxDuration = 60;
 
-type GeminiModelId =
-  | 'gemini-helium'
-  | 'gemini-3.5-flash-lite'
-  | 'gemini-4-neon'
-  | 'gemini-4-carbon';
+const PRIMARY_MODEL = 'gemini-helium';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 type TailorMode =
   | 'evidence_enriched'
@@ -47,7 +44,6 @@ function resolveServerApiKey(): string {
   const fromEnv = (process.env.GEMINI_API_KEY ?? '').trim();
   if (fromEnv) return fromEnv;
 
-  // Local-only fallback: allows placing api_key.txt (gitignored) in project root during local dev
   try {
     const localFile = join(process.cwd(), 'api_key.txt');
     if (existsSync(localFile)) {
@@ -66,8 +62,57 @@ function getApiKey(clientOverride?: string): string {
   const serverKey = resolveServerApiKey();
   if (serverKey) return serverKey;
   throw new Error(
-    'No Gemini API key configured. Add GEMINI_API_KEY in Vercel Environment Variables (or paste a key in Settings).'
+    'No Gemini API key configured. Add GEMINI_API_KEY in Vercel Environment Variables.'
   );
+}
+
+function isQuotaOrRateError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('429') ||
+    msg.includes('quota') ||
+    msg.includes('rate') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('limit')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function createInteractionWithResilience(
+  ai: GoogleGenAI,
+  params: Record<string, unknown>
+): Promise<{ interaction: unknown; modelUsed: string }> {
+  const modelsToTry = [PRIMARY_MODEL, FALLBACK_MODEL];
+  let lastErr: unknown;
+
+  for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+    const model = modelsToTry[mIdx];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const interaction = await ai.interactions.create({
+          ...params,
+          model,
+        } as Parameters<typeof ai.interactions.create>[0]);
+        return { interaction, modelUsed: model };
+      } catch (err) {
+        lastErr = err;
+        console.error(`[Chameleon] Gemini call failed (model=${model}, attempt=${attempt + 1}):`, err);
+        if (isQuotaOrRateError(err)) {
+          if (attempt === 0) {
+            await sleep(1800);
+            continue;
+          }
+          // Try fallback model on persistent 429
+          break;
+        }
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 function extractDomain(url: string): string {
@@ -140,8 +185,76 @@ function extractCitationsFromInteraction(interaction: unknown): {
     }
   }
 
-  sources.sort((a, b) => Number(b.isReddit) - Number(a.isReddit));
   return { sources, searchQueries };
+}
+
+/**
+ * Free fallback research fetcher when Google Search grounding is unavailable on a Free Tier key.
+ * Queries public community resume discussions directly so live web context is still grounded.
+ */
+async function fetchPublicCommunityResearch(queryText: string): Promise<{
+  snippetsText: string;
+  sources: CitationSource[];
+}> {
+  const cleanQuery = queryText
+    .replace(/[^\w\s+-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2)
+    .slice(0, 6)
+    .join(' ');
+
+  if (!cleanQuery) return { snippetsText: '', sources: [] };
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const url = `https://www.reddit.com/r/resumes+EngineeringResumes+jobs+cscareerquestions/search.json?q=${encodeURIComponent(
+      `${cleanQuery} resume OR cv`
+    )}&restrict_sr=1&sort=relevance&limit=6`;
+
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'ChameleonCVResearch/1.0',
+        Accept: 'application/json',
+      },
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) return { snippetsText: '', sources: [] };
+    const json = (await res.json()) as {
+      data?: {
+        children?: Array<{
+          data?: { title?: string; selftext?: string; permalink?: string; subreddit?: string };
+        }>;
+      };
+    };
+
+    const posts = json.data?.children ?? [];
+    const sources: CitationSource[] = [];
+    const lines: string[] = [];
+
+    for (const post of posts) {
+      const d = post.data;
+      if (!d?.title || !d.permalink) continue;
+      const fullUrl = `https://www.reddit.com${d.permalink}`;
+      sources.push({
+        title: d.title.slice(0, 90),
+        url: fullUrl,
+        domain: 'reddit.com',
+        isReddit: true,
+      });
+      const excerpt = (d.selftext ?? '').replace(/\s+/g, ' ').slice(0, 260);
+      lines.push(`- [${d.subreddit ?? 'community'}] ${d.title}${excerpt ? `: ${excerpt}` : ''}`);
+    }
+
+    return {
+      snippetsText: lines.join('\n'),
+      sources,
+    };
+  } catch {
+    return { snippetsText: '', sources: [] };
+  }
 }
 
 function buildCvInputBlocks(cvText: string, cvAttachment: AttachmentPayload | null): InputBlock[] {
@@ -395,11 +508,53 @@ const TAILOR_RESULT_SCHEMA = {
   ],
 };
 
+const COMBINED_ANALYZE_AND_TAILOR_SCHEMA = {
+  type: 'object',
+  properties: {
+    audit: FIT_AUDIT_SCHEMA,
+    tailorResult: TAILOR_RESULT_SCHEMA,
+  },
+  required: ['audit', 'tailorResult'],
+};
+
 function determinePreservedFormat(cvAttachment: AttachmentPayload | null): PreservedFormat {
   if (cvAttachment?.kind === 'docx' && cvAttachment.docxParagraphs?.length) return 'docx_inplace';
   if (cvAttachment?.kind === 'latex') return 'latex_inplace';
   if (cvAttachment?.kind === 'pdf' || cvAttachment?.kind === 'image') return 'pdf_replica';
   return 'text_inplace';
+}
+
+function getTemplateInstructions(
+  preservedFormat: PreservedFormat,
+  sectionOrder?: string[],
+  sidebarSections?: string[]
+): string {
+  switch (preservedFormat) {
+    case 'docx_inplace':
+      return `ORIGINAL TEMPLATE PRESERVATION — IN-PLACE DOCX PATCHING (CRITICAL):
+- Set \`preservedFormat = "docx_inplace"\`.
+- Populate \`docxReplacements\` with ONLY the paragraphs whose content should be updated (\`paragraphIndex\`, \`originalText\`, \`newText\`).
+- Keep each \`newText\` close in length (~90%–115%) to \`originalText\` so page count, columns, tables, and spacing NEVER break!
+- Also populate \`headerBlock\` and \`sections\` faithfully mirroring the updated CV, and leave \`preservedRawText\` as "".`;
+    case 'latex_inplace':
+      return `ORIGINAL TEMPLATE PRESERVATION — IN-PLACE LATEX (.tex) EDITING (CRITICAL):
+- Set \`preservedFormat = "latex_inplace"\`.
+- Preserve 100% of the user's original LaTeX preamble, packages, custom commands, spacing, and macros!
+- Output the COMPLETE edited LaTeX source in \`preservedRawText\`, changing ONLY the resume text inside the macros/items.
+- Leave \`docxReplacements\` as []. Also populate \`headerBlock\` and \`sections\` accurately.`;
+    case 'pdf_replica':
+      return `ORIGINAL TEMPLATE PRESERVATION — FAITHFUL PDF TEMPLATE REPLICA (CRITICAL):
+- Set \`preservedFormat = "pdf_replica"\`.
+- Respect the EXACT section headings and EXACT original top-to-bottom order${
+        sectionOrder?.length ? `: ${JSON.stringify(sectionOrder)} (sidebar: ${JSON.stringify(sidebarSections ?? [])})` : ' from the uploaded PDF'
+      }.
+- Leave \`docxReplacements\` as [] and \`preservedRawText\` as "".`;
+    default:
+      return `ORIGINAL TEMPLATE PRESERVATION — EXACT ORIGINAL TEXT/MARKDOWN STRUCTURE (CRITICAL):
+- Set \`preservedFormat = "text_inplace"\`.
+- Preserve the user's EXACT original section titles, section order, line structure, separators, and bullet markers in \`preservedRawText\`, editing ONLY the resume information inside.
+- Also populate \`headerBlock\` and \`sections\` mirroring those exact original section headings in their exact original order. Leave \`docxReplacements\` as [].`;
+  }
 }
 
 export async function GET(): Promise<Response> {
@@ -412,110 +567,132 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const body = (await request.json()) as Record<string, unknown>;
     const action = String(body.action ?? '');
-    const model = (String(body.model ?? 'gemini-helium') as GeminiModelId) || 'gemini-helium';
     const apiKey = getApiKey(typeof body.clientApiKey === 'string' ? body.clientApiKey : undefined);
     const ai = new GoogleGenAI({ apiKey });
 
     if (action === 'test') {
-      const interaction = await ai.interactions.create({
-        model,
+      const { interaction } = await createInteractionWithResilience(ai, {
         input: 'Reply with exactly: READY',
         store: false,
       });
-      return Response.json({ ok: true, reply: (interaction.output_text ?? 'READY').trim() });
+      const text = (interaction as { output_text?: string }).output_text ?? 'READY';
+      return Response.json({ ok: true, reply: text.trim() });
     }
 
+    // Streamlined 1-shot research helper (tries Google Search grounding first; falls back seamlessly on Free Tier)
     if (action === 'research') {
       const jobOffer = String(body.jobOffer ?? '');
       const roleHint = String(body.roleHint ?? '');
       const companyHint = String(body.companyHint ?? '');
 
-      const prompt = `You are a world-class technical & executive recruiter and resume strategist.
-Use Google Search to actively research Reddit (especially r/resumes, r/jobs, r/cscareerquestions, r/EngineeringResumes, and role-specific subreddits) AND authoritative online hiring/recruiter guides for the BEST possible CV/resume strategy for this exact job offer.
+      const searchPrompt = `You are a world-class technical & executive recruiter and resume strategist.
+Use Google Search to research online hiring guides and community resume discussions for the BEST possible CV strategy for this exact job offer.
 
 ${roleHint ? `Target Role Hint: ${roleHint}` : ''}
 ${companyHint ? `Target Company Hint: ${companyHint}` : ''}
 
 JOB OFFER:
 """
-${jobOffer.slice(0, 12000)}
+${jobOffer.slice(0, 10000)}
 """
 
-Perform targeted searches including Reddit discussions (e.g., site:reddit.com/r/resumes or relevant role subreddits) and recruiter advice for this exact role/industry. Then synthesize a dense, practical research brief covering:
-1. **Reddit & Hiring Manager Consensus**: What candidates who landed interviews for this exact role/level say worked best on their resumes (bullet style, metrics, projects, section emphasis).
-2. **Must-Have ATS Keywords & Signals**: The exact skills, tools, frameworks, and domain vocabulary recruiters screen for in this role.
-3. **Content Priorities**: What should stand out in the top third of the CV.
-4. **Common Rejection Red Flags**: What Reddit reviewers and hiring managers instantly reject for this job type.
-5. **Company / Domain Nuances**: Any relevant expectations for this company or sector.`;
+Synthesize a concise, practical brief covering:
+1. What candidates who landed interviews for this role did best on their CVs.
+2. Must-have ATS keywords and recruiter signals.
+3. Top-third content priorities and common rejection red flags.`;
 
-      const interaction = await ai.interactions.create({
-        model,
-        input: prompt,
-        tools: [{ type: 'google_search' }],
-        store: false,
-      });
-
-      const { sources, searchQueries } = extractCitationsFromInteraction(interaction);
-      const rawReport = (interaction.output_text ?? '').trim();
-      if (!rawReport) {
-        return Response.json({ error: 'Web & Reddit research returned no summary.' }, { status: 502 });
+      try {
+        // Attempt paid/grounded Google Search tool first
+        const interaction = await ai.interactions.create({
+          model: PRIMARY_MODEL,
+          input: searchPrompt,
+          tools: [{ type: 'google_search' }],
+          store: false,
+        });
+        const { sources, searchQueries } = extractCitationsFromInteraction(interaction);
+        const rawReport = (interaction.output_text ?? '').trim();
+        if (rawReport) {
+          return Response.json({ rawReport, sources, searchQueries });
+        }
+      } catch (searchErr) {
+        console.warn('[Chameleon] Google Search grounding unavailable on this tier, using live community fallback:', searchErr);
       }
-      return Response.json({ rawReport, sources, searchQueries });
+
+      // Free-tier safe fallback: live public community fetch (0 Gemini quota!) + grounded context
+      const fallbackQuery = roleHint || jobOffer.split('\n')[0]?.slice(0, 80) || 'software engineer';
+      const community = await fetchPublicCommunityResearch(fallbackQuery);
+      return Response.json({
+        rawReport: community.snippetsText
+          ? `Live community hiring discussions gathered for "${fallbackQuery}":\n${community.snippetsText}`
+          : `Role benchmark context derived from job description for "${fallbackQuery}".`,
+        sources: community.sources,
+        searchQueries: [fallbackQuery],
+      });
     }
 
-    if (action === 'audit') {
+    // Combined Audit + Initial Tailoring in ONE single Gemini call (cuts quota/latency in half!)
+    if (action === 'analyze_and_tailor') {
       const cvText = String(body.cvText ?? '');
       const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
       const jobOffer = String(body.jobOffer ?? '');
       const researchReport = String(body.researchReport ?? '');
+      const preservedFormat = determinePreservedFormat(cvAttachment);
 
       const cvBlocks = buildCvInputBlocks(cvText, cvAttachment);
       if (cvBlocks.length === 0) {
-        return Response.json({ error: 'Please upload or paste your CV before analyzing.' }, { status: 400 });
+        return Response.json({ error: 'Please upload your CV before continuing.' }, { status: 400 });
       }
 
       const instructionBlock: InputBlock = {
         type: 'text',
-        text: `You are Chameleon, an elite CV evaluator and strategist.
-Evaluate the candidate's CV (attached below) against BOTH the Target Job Offer AND the Live Reddit & Web Hiring Research.
+        text: `You are Chameleon, an elite CV evaluator, ATS strategist, and editor.
+Perform BOTH tasks in ONE structured JSON response:
 
-1. **RATE THE CV OUT OF 100**:
-   - Give an honest, calibrated rating out of 100 (\`matchScore\`) plus the 4 sub-scores out of 100 (\`skillsMatch\`, \`experienceRelevance\`, \`atsAndImpact\`, \`roleBenchmarkFit\`).
-   - If the CV is ALREADY a 90+/100 near-perfect match with zero critical/high gaps, set \`verdict = "perfect_fit"\` and \`shouldLeaveAsIs = true\`.
-   - Otherwise set \`verdict = "minor_polish"\` or \`"needs_tailoring"\` and list specific gaps with helpful questions asking if the user has achievements/proof to fill them.
+PART A — HONEST 100-POINT FIT AUDIT (\`audit\`):
+1. Rate the candidate's original CV strictly out of 100 (\`matchScore\`) plus 4 sub-scores out of 100 (\`skillsMatch\`, \`experienceRelevance\`, \`atsAndImpact\`, \`roleBenchmarkFit\`).
+2. If the original CV is ALREADY a 90+/100 near-perfect match with zero critical/high gaps, set \`verdict = "perfect_fit"\` and \`shouldLeaveAsIs = true\`. Otherwise set \`verdict = "minor_polish"\` or \`"needs_tailoring"\` and list concrete \`gaps\` with helpful questions asking if the user has achievements/proof to support them.
+3. Inspect and capture the EXACT original CV template in \`detectedTemplate\` (layout columns, header style, font family, primary/accent hex colors, divider style, and exact section headings in exact original order).
 
-2. **INSPECT & CAPTURE THE ORIGINAL CV TEMPLATE**:
-   - Carefully analyze the original CV's visual template (layout columns, header alignment, font family, primary/accent hex colors, divider style, and the EXACT section headings in their EXACT original order).
-   - We will NEVER replace the user's CV template — we will only edit the information inside it.
+PART B — TAILORED CV INSIDE ORIGINAL TEMPLATE (\`tailorResult\`):
+- Edit ONLY the information inside the user's original CV template (never change their template or invent fake facts/employers/degrees).
+- Mode: \`writing_only\` (or \`light_polish\` if \`shouldLeaveAsIs\` is true) — elevate matching skills, mirror exact ATS keywords truthfully supported by their CV, sharpen action verbs and impact framing.
+- ${getTemplateInstructions(preservedFormat)}
 
 TARGET JOB OFFER:
 """
 ${jobOffer.slice(0, 12000)}
 """
 
-LIVE REDDIT & WEB HIRING RESEARCH:
+LIVE WEB HIRING RESEARCH:
 """
-${researchReport.slice(0, 10000)}
+${researchReport.slice(0, 8000)}
 """
 
-Now evaluate the candidate's CV below and output strictly conforming JSON.`,
+Evaluate the candidate's CV below and output strictly conforming JSON.`,
       };
 
-      const interaction = await ai.interactions.create({
-        model,
+      const { interaction } = await createInteractionWithResilience(ai, {
         input: [instructionBlock, ...cvBlocks],
         response_format: {
           type: 'text',
           mime_type: 'application/json',
-          schema: FIT_AUDIT_SCHEMA,
+          schema: COMBINED_ANALYZE_AND_TAILOR_SCHEMA,
         },
         store: false,
       });
 
-      const parsed = safeParseJson(interaction.output_text, 'CV Fit Audit');
-      return Response.json(parsed);
+      const parsed = safeParseJson<{
+        audit: Record<string, unknown>;
+        tailorResult: Record<string, unknown>;
+      }>((interaction as { output_text?: string }).output_text, 'Analyze & Tailor');
+
+      return Response.json({
+        audit: parsed.audit,
+        tailorResult: { ...parsed.tailorResult, preservedFormat },
+      });
     }
 
+    // Re-tailor with user achievements, light plausible additions, or strict writing-only
     if (action === 'tailor') {
       const cvText = String(body.cvText ?? '');
       const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
@@ -544,7 +721,7 @@ Now evaluate the candidate's CV below and output strictly conforming JSON.`,
       const modeInstructions: Record<TailorMode, string> = {
         evidence_enriched: `MODE: EVIDENCE-ENRICHED TAILORING
 - Integrate the candidate's real achievements, metrics, and uploaded proof files into the existing sections of their original CV template.
-- Apply Reddit & web hiring insights (strong action verbs, ATS keywords, quantified impact).
+- Apply web hiring research insights (strong action verbs, ATS keywords, quantified impact).
 - Do not invent fake facts for unanswered gaps; reframe existing strengths honestly.`,
         writing_only: `MODE: WRITING & SKILL-HIGHLIGHTING ONLY (STRICT FACTUAL MODE)
 - NEVER invent jobs, employers, certifications, tools, metrics, or projects not in the original CV.
@@ -563,27 +740,6 @@ Now evaluate the candidate's CV below and output strictly conforming JSON.`,
 - The CV is already an excellent fit. Keep wording almost identical; make only light surgical ATS & clarity refinements.`,
       };
 
-      const templateInstructions: Record<PreservedFormat, string> = {
-        docx_inplace: `ORIGINAL TEMPLATE PRESERVATION — IN-PLACE DOCX PATCHING (CRITICAL):
-- Set \`preservedFormat = "docx_inplace"\`.
-- Populate \`docxReplacements\` with ONLY the paragraphs whose content should be updated (\`paragraphIndex\`, \`originalText\`, \`newText\`).
-- Keep each \`newText\` close in length (~90%–115%) to \`originalText\` so page count, columns, tables, and visual spacing NEVER overflow or break!
-- Also populate \`headerBlock\` and \`sections\` faithfully mirroring the updated CV, and leave \`preservedRawText\` as "".`,
-        latex_inplace: `ORIGINAL TEMPLATE PRESERVATION — IN-PLACE LATEX (.tex) EDITING (CRITICAL):
-- Set \`preservedFormat = "latex_inplace"\`.
-- Preserve 100% of the user's original LaTeX preamble, packages, custom commands, spacing, and macros!
-- Output the COMPLETE edited LaTeX source in \`preservedRawText\`, changing ONLY the resume text inside the macros/items.
-- Leave \`docxReplacements\` as []. Also populate \`headerBlock\` and \`sections\` accurately.`,
-        pdf_replica: `ORIGINAL TEMPLATE PRESERVATION — FAITHFUL PDF TEMPLATE REPLICA (CRITICAL):
-- Set \`preservedFormat = "pdf_replica"\`.
-- Respect the EXACT section headings and EXACT original top-to-bottom order: ${JSON.stringify(audit.detectedTemplate.sectionOrder)} (sidebar sections: ${JSON.stringify(audit.detectedTemplate.sidebarSections)}).
-- Leave \`docxReplacements\` as [] and \`preservedRawText\` as "".`,
-        text_inplace: `ORIGINAL TEMPLATE PRESERVATION — EXACT ORIGINAL TEXT/MARKDOWN STRUCTURE (CRITICAL):
-- Set \`preservedFormat = "text_inplace"\`.
-- Preserve the user's EXACT original section titles, section order, line structure, separators, and bullet markers in \`preservedRawText\`, editing ONLY the resume information inside.
-- Also populate \`headerBlock\` and \`sections\` mirroring those exact original section headings in their exact original order. Leave \`docxReplacements\` as [].`,
-      };
-
       const blocks: InputBlock[] = [
         {
           type: 'text',
@@ -592,20 +748,20 @@ Your job is to edit ONLY the information inside the user's original CV to maximi
 
 ${modeInstructions[mode]}
 
-${templateInstructions[preservedFormat]}
+${getTemplateInstructions(preservedFormat, audit.detectedTemplate.sectionOrder, audit.detectedTemplate.sidebarSections)}
 
 TARGET JOB OFFER:
 """
 ${jobOffer.slice(0, 12000)}
 """
 
-LIVE REDDIT & WEB HIRING RESEARCH:
+LIVE WEB HIRING RESEARCH:
 """
 ${researchReport.slice(0, 8000)}
 """
 
 INITIAL FIT AUDIT:
-- Initial Rating: ${audit.matchScore}/100 (Skills: ${audit.subScores.skillsMatch}, Experience: ${audit.subScores.experienceRelevance}, ATS & Impact: ${audit.subScores.atsAndImpact}, Role Benchmark: ${audit.subScores.roleBenchmarkFit})
+- Initial Rating: ${audit.matchScore}/100
 - Detected Original Template: ${audit.detectedTemplate.templateSummary}
 - Original Section Order: ${audit.detectedTemplate.sectionOrder.join(' → ')}
 - Missing ATS Keywords: ${audit.atsKeywordsMissing.join(', ')}
@@ -638,8 +794,7 @@ Return strictly valid JSON matching the schema.`,
         }
       }
 
-      const interaction = await ai.interactions.create({
-        model,
+      const { interaction } = await createInteractionWithResilience(ai, {
         input: blocks,
         response_format: {
           type: 'text',
@@ -649,12 +804,16 @@ Return strictly valid JSON matching the schema.`,
         store: false,
       });
 
-      const parsed = safeParseJson<Record<string, unknown>>(interaction.output_text, 'CV Tailoring');
+      const parsed = safeParseJson<Record<string, unknown>>(
+        (interaction as { output_text?: string }).output_text,
+        'CV Tailoring'
+      );
       return Response.json({ ...parsed, preservedFormat });
     }
 
     return Response.json({ error: `Unknown action: ${action}` }, { status: 400 });
   } catch (err) {
+    console.error('[Chameleon] /api/gemini error:', err);
     const msg = err instanceof Error ? err.message : String(err);
     return Response.json({ error: msg }, { status: 500 });
   }
