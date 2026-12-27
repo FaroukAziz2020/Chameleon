@@ -559,7 +559,7 @@ export function CvStudioView({
   ];
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="space-y-6 pb-10 print-block-flow">
       {/* Top Action Bar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <button
@@ -860,8 +860,8 @@ export function CvStudioView({
 
       {/* Main Split: Preserved CV Output + Sidebar */}
       {result ? (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          <div className="xl:col-span-7">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start print-block-flow">
+          <div className="xl:col-span-7 print-block-flow">
             {isDocxInPlace ? (
               <div className="rounded-3xl border border-slate-200 bg-white p-7 sm:p-9 chameleon-paper space-y-5">
                 <div className="no-print border-b border-slate-100 pb-3">
@@ -1164,7 +1164,7 @@ export function CvStudioView({
                         )}
 
                         <div
-                          className={`${isTwoCol ? 'py-6 space-y-5' : 'pt-4 pb-6 print:pb-4 space-y-4 print:space-y-3'} ${
+                          className={`cv-sections-list ${isTwoCol ? 'py-6 space-y-5' : 'pt-4 pb-6 print:pt-1 print:pb-4 space-y-4 print:space-y-0'} ${
                             isEuropass ? 'px-7 sm:px-9 europass-print-pad' : 'px-7 sm:px-10'
                           }`}
                         >
