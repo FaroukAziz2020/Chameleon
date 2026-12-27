@@ -155,7 +155,7 @@ export default function App() {
             aria-label="Workflow steps"
             className="hidden sm:flex items-center gap-2 text-xs font-semibold"
           >
-            {['1. CV & Offer', '2. Rating & CV'].map((label, idx) => {
+            {['1. CV & Offer', '2. CV & Rating'].map((label, idx) => {
               const active = idx === currentStepIndex;
               const done = idx < currentStepIndex;
               return (
@@ -224,7 +224,7 @@ export default function App() {
             </div>
             <div className="space-y-2">
               <h2 className="font-editorial text-4xl text-slate-950">
-                Rating &amp; Tailoring Your CV...
+                Tailoring &amp; Rating Your CV...
               </h2>
               <p className="text-sm text-slate-700 leading-relaxed">{statusMessage}</p>
             </div>

@@ -453,10 +453,12 @@ export function CvStudioView({
                   className="w-full rounded border border-cyan-300 p-1.5 text-xs"
                 />
               ) : (
-                <p className="text-[12px] leading-[1.48] text-slate-800">
+                <p className="text-[12px] leading-[1.48] text-slate-800 whitespace-pre-line">
                   {isEuropass && entry.paragraphText.includes('|') && entry.paragraphText.includes(':')
                     ? renderFormattedMetaLine(entry.paragraphText, accentColor)
-                    : entry.paragraphText}
+                    : isEuropass && /Other language\(s\):/i.test(entry.paragraphText)
+                      ? entry.paragraphText.replace(/\s*(Other language\(s\):)/i, '\n$1')
+                      : entry.paragraphText}
                 </p>
               ))}
             {entry.bullets.length > 0 && (
