@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  Globe,
   Loader2,
   Sparkles,
 } from 'lucide-react';
@@ -16,7 +15,7 @@ import type {
 import {
   analyzeAndTailorCv,
   formatGeminiError,
-  researchRoleOnline,
+  reviseTailoredCv,
   tailorCv,
 } from './services/geminiService';
 import { InputStudio } from './components/InputStudio';
@@ -26,7 +25,6 @@ type Stage = 'input' | 'working' | 'result';
 
 export default function App() {
   const [stage, setStage] = useState<Stage>('input');
-  const [workPhase, setWorkPhase] = useState<'research' | 'tailor'>('research');
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -48,7 +46,6 @@ export default function App() {
     if (!cvAttachment) return;
     setErrorMsg(null);
     setStage('working');
-    setWorkPhase('research');
     setGapAnswers({});
     setGeneralAchievementNote('');
     setEvidenceFiles([]);
@@ -56,34 +53,22 @@ export default function App() {
 
     try {
       setStatusMessage(
-        'Researching your target role across online hiring guides and community insights...'
+        'Analyzing the job offer, rating your CV out of 100, and tailoring inside your original template...'
       );
-      const researchStart = Date.now();
-      const research = await researchRoleOnline({
+      const {
+        audit: fitAudit,
+        tailorResult: tailored,
+        sources: foundSources,
+        researchReport: report,
+      } = await analyzeAndTailorCv({
+        cvAttachment,
         jobOffer,
         roleHint,
         companyHint,
       });
 
-      // Keep the Research phase visible long enough for a smooth, clear step transition
-      const elapsed = Date.now() - researchStart;
-      if (elapsed < 1200) {
-        await new Promise((r) => setTimeout(r, 1200 - elapsed));
-      }
-
-      setResearchReport(research.rawReport);
-      setSources(research.sources);
-
-      setWorkPhase('tailor');
-      setStatusMessage(
-        'Rating your CV out of 100 and tailoring inside your original template...'
-      );
-      const { audit: fitAudit, tailorResult: tailored } = await analyzeAndTailorCv({
-        cvAttachment,
-        jobOffer,
-        researchReport: research.rawReport,
-      });
-
+      setResearchReport(report ?? '');
+      setSources(foundSources ?? []);
       setAudit(fitAudit);
       setTailorResult(fitAudit.shouldLeaveAsIs ? null : tailored);
       setStage('result');
@@ -97,15 +82,10 @@ export default function App() {
     if (!audit || !cvAttachment) return;
     setErrorMsg(null);
     setStage('working');
-    setWorkPhase('tailor');
     setStatusMessage(
       mode === 'evidence_enriched'
-        ? 'Weaving your verified achievements inside your original CV template...'
-        : mode === 'plausible_stretch'
-          ? 'Adding subtle, plausible skill & workflow touches inside your original template...'
-          : mode === 'light_polish'
-            ? 'Applying light refinements inside your original CV template...'
-            : 'Reframing wording & elevating your best matching skills inside your original template...'
+        ? 'Updating your CV with your details inside your original template...'
+        : 'Applying refinements inside your original CV template...'
     );
 
     try {
@@ -127,8 +107,29 @@ export default function App() {
     }
   };
 
-  const currentStepIndex =
-    stage === 'input' ? 0 : stage === 'working' && workPhase === 'research' ? 1 : 2;
+  const handleReviseCv = async (changeRequest: string) => {
+    if (!audit || !cvAttachment || !tailorResult || !changeRequest.trim()) return;
+    setErrorMsg(null);
+    setStage('working');
+    setStatusMessage('Applying your requested changes inside your original CV template...');
+
+    try {
+      const revised = await reviseTailoredCv({
+        cvAttachment,
+        jobOffer,
+        audit,
+        currentResult: tailorResult,
+        changeRequest: changeRequest.trim(),
+      });
+      setTailorResult(revised);
+      setStage('result');
+    } catch (err) {
+      setErrorMsg(formatGeminiError(err));
+      setStage('result');
+    }
+  };
+
+  const currentStepIndex = stage === 'input' ? 0 : 1;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -154,7 +155,7 @@ export default function App() {
             aria-label="Workflow steps"
             className="hidden sm:flex items-center gap-2 text-xs font-semibold"
           >
-            {['1. CV & Offer', '2. Research', '3. Rating & CV'].map((label, idx) => {
+            {['1. CV & Offer', '2. Rating & CV'].map((label, idx) => {
               const active = idx === currentStepIndex;
               const done = idx < currentStepIndex;
               return (
@@ -171,7 +172,7 @@ export default function App() {
                     {done && <CheckCircle2 className="h-3 w-3 text-emerald-600" />}
                     {label}
                   </span>
-                  {idx < 2 && <span className="text-slate-400">/</span>}
+                  {idx < 1 && <span className="text-slate-400">/</span>}
                 </div>
               );
             })}
@@ -218,18 +219,12 @@ export default function App() {
             <div className="relative mx-auto h-24 w-24 flex items-center justify-center">
               <div className="absolute inset-0 rounded-3xl chameleon-gradient opacity-25 blur-md animate-pulse-soft" />
               <div className="relative flex h-18 w-18 items-center justify-center rounded-2xl chameleon-gradient text-white shadow-xl">
-                {workPhase === 'research' ? (
-                  <Globe className="h-9 w-9 text-white animate-pulse" />
-                ) : (
-                  <Sparkles className="h-9 w-9 text-yellow-100 animate-pulse" />
-                )}
+                <Sparkles className="h-9 w-9 text-yellow-100 animate-pulse" />
               </div>
             </div>
             <div className="space-y-2">
               <h2 className="font-editorial text-4xl text-slate-950">
-                {workPhase === 'research'
-                  ? 'Researching Your Target Role...'
-                  : 'Rating & Tailoring Your CV...'}
+                Rating &amp; Tailoring Your CV...
               </h2>
               <p className="text-sm text-slate-700 leading-relaxed">{statusMessage}</p>
             </div>
@@ -254,6 +249,7 @@ export default function App() {
             setEvidenceFiles={setEvidenceFiles}
             onUpdateResult={setTailorResult}
             onRetailor={(mode) => void handleRetailor(mode)}
+            onRevise={(req) => void handleReviseCv(req)}
             onStartNew={() => {
               setAudit(null);
               setTailorResult(null);

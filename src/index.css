@@ -130,11 +130,11 @@
   }
 
   .print-page-header-spacer {
-    height: 10mm;
+    height: 6mm;
   }
 
   .print-page-footer-spacer {
-    height: 10mm;
+    height: 5mm;
   }
 
   .print-page-body {

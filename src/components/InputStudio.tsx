@@ -272,7 +272,7 @@ export function InputStudio({
           className="group inline-flex items-center gap-2.5 rounded-2xl chameleon-gradient px-9 py-4 text-base font-bold text-white shadow-xl shadow-violet-500/20 hover:shadow-2xl hover:scale-[1.01] disabled:opacity-45 disabled:hover:scale-100 disabled:cursor-not-allowed transition"
         >
           <Sparkles className="h-5 w-5 text-yellow-200" />
-          Tailor My CV &amp; Get Rating (/100)
+          Tailor My CV
           <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
         </button>
       </div>

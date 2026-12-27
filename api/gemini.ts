@@ -242,16 +242,20 @@ async function resolveJobOfferText(rawJobOffer: string): Promise<string> {
   const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
   if (!urlMatch) return trimmed;
 
+  const isBareUrlOnly = trimmed.replace(urlMatch[0], '').trim().length < 40;
+
   // If the user pasted a job URL (alone or with short notes), fetch the posting text server-side
   if (trimmed.length < 400) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
+      const timer = setTimeout(() => controller.abort(), 7000);
       const res = await fetch(urlMatch[0], {
         signal: controller.signal,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; ChameleonCV/1.0)',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
           Accept: 'text/html,application/xhtml+xml,text/plain',
+          'Accept-Language': 'en-US,en;q=0.9,de;q=0.8',
         },
       });
       clearTimeout(timer);
@@ -269,12 +273,26 @@ async function resolveJobOfferText(rawJobOffer: string): Promise<string> {
           .replace(/&#39;/gi, "'")
           .replace(/\s+/g, ' ')
           .trim();
-        if (cleaned.length > 120) {
+        const lower = cleaned.toLowerCase();
+        const looksBlocked =
+          cleaned.length < 220 ||
+          lower.includes('enable javascript') ||
+          lower.includes('captcha') ||
+          lower.includes('sign in to view') ||
+          lower.includes('join linkedin');
+
+        if (!looksBlocked) {
           return `[FETCHED FROM JOB OFFER URL: ${urlMatch[0]}]\n${cleaned.slice(0, 11000)}\n\n[USER NOTES]\n${trimmed}`;
         }
       }
     } catch {
-      // Fallback cleanly to the raw text/URL
+      // Handled below
+    }
+
+    if (isBareUrlOnly) {
+      throw new Error(
+        'Could not read that job link directly (the site may require login or block automated access). Please copy & paste the job description text instead so your CV stays accurate.'
+      );
     }
   }
 
@@ -665,18 +683,34 @@ export async function POST(request: Request): Promise<Response> {
       });
     }
 
-    // Combined Audit + Initial Tailoring in ONE single Gemini call
+    // Combined Research + Audit + Initial Tailoring in ONE single fast call
     if (action === 'analyze_and_tailor') {
       const cvText = String(body.cvText ?? '');
       const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
+      const roleHint = String(body.roleHint ?? '');
       const jobOffer = await resolveJobOfferText(String(body.jobOffer ?? ''));
-      const researchReport = String(body.researchReport ?? '');
       const preservedFormat = determinePreservedFormat(cvAttachment);
 
       const cvBlocks = buildCvInputBlocks(cvText, cvAttachment);
       if (cvBlocks.length === 0) {
         return Response.json({ error: 'Please upload your CV before continuing.' }, { status: 400 });
       }
+
+      // Silently gather live web & community context in parallel before Gemini runs
+      const fallbackQuery =
+        roleHint ||
+        jobOffer
+          .replace(/\[FETCHED FROM JOB OFFER URL:[^\]]+\]/i, '')
+          .replace(/https?:\/\/\S+/gi, ' ')
+          .split('\n')[0]
+          ?.slice(0, 80) ||
+        'CV tips';
+      const research = await fetchLiveWebAndCommunityResearch(fallbackQuery);
+      const researchReport =
+        String(body.researchReport ?? '').trim() ||
+        (research.snippetsText
+          ? `Live web & community hiring research gathered for "${fallbackQuery}":\n${research.snippetsText}`
+          : `Hiring benchmark context derived directly from job offer for "${fallbackQuery}".`);
 
       const instructionBlock: InputBlock = {
         type: 'text',
@@ -757,6 +791,8 @@ Evaluate the candidate's CV below and output strictly conforming JSON.`,
       return Response.json({
         audit: parsed.audit,
         tailorResult: { ...parsed.tailorResult, preservedFormat },
+        sources: research.sources,
+        researchReport,
       });
     }
 
@@ -882,6 +918,67 @@ Return strictly valid JSON matching the schema.`,
       const parsed = safeParseJson<Record<string, unknown>>(
         (interaction as { output_text?: string }).output_text,
         'CV Tailoring'
+      );
+      return Response.json({ ...parsed, preservedFormat });
+    }
+
+    // Interactive user-requested revision on the generated CV
+    if (action === 'revise') {
+      const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
+      const jobOffer = await resolveJobOfferText(String(body.jobOffer ?? ''));
+      const changeRequest = String(body.changeRequest ?? '').trim();
+      const currentResult = body.currentResult as Record<string, unknown>;
+      const audit = body.audit as {
+        matchScore: number;
+        detectedTemplate: { templateSummary: string; sectionOrder: string[]; sidebarSections: string[] };
+      };
+
+      if (!changeRequest) {
+        return Response.json({ error: 'Please describe what you want to change.' }, { status: 400 });
+      }
+
+      const preservedFormat = determinePreservedFormat(cvAttachment);
+      const blocks: InputBlock[] = [
+        {
+          type: 'text',
+          text: `You are Chameleon, an elite CV editor.
+The user reviewed their tailored CV and requested specific changes below.
+Apply ONLY what the user requested cleanly while keeping the rest of the tailored CV intact, respecting their exact original visual template, keeping length within **2 pages maximum**, and NEVER adding a \`headerBlock.headline\` if the original CV did not have one.
+
+USER'S REQUESTED CHANGES (HIGHEST PRIORITY):
+"""
+${changeRequest}
+"""
+
+TARGET JOB OFFER:
+"""
+${jobOffer.slice(0, 8000)}
+"""
+
+CURRENT TAILORED CV JSON TO UPDATE:
+"""
+${JSON.stringify(currentResult).slice(0, 24000)}
+"""
+
+${getTemplateInstructions(preservedFormat, audit.detectedTemplate.sectionOrder, audit.detectedTemplate.sidebarSections)}
+
+Update \`transparencyReport\` and \`changesMade\` so they accurately reflect the updated CV, set \`interviewPrepTips\` to \`[]\`, and return strictly valid JSON matching the schema.`,
+        },
+      ];
+
+      const { interaction } = await createInteractionWithResilience(ai, {
+        input: blocks,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: TAILOR_RESULT_SCHEMA,
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson<Record<string, unknown>>(
+        (interaction as { output_text?: string }).output_text,
+        'CV Revision'
       );
       return Response.json({ ...parsed, preservedFormat });
     }

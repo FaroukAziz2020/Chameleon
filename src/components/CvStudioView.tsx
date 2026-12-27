@@ -50,6 +50,7 @@ interface CvStudioViewProps {
   setEvidenceFiles: React.Dispatch<React.SetStateAction<UploadedAttachment[]>>;
   onUpdateResult: (next: TailorResult) => void;
   onRetailor: (mode: TailorMode) => void;
+  onRevise: (changeRequest: string) => void;
   onStartNew: () => void;
 }
 
@@ -175,6 +176,7 @@ export function CvStudioView({
   setEvidenceFiles,
   onUpdateResult,
   onRetailor,
+  onRevise,
   onStartNew,
 }: CvStudioViewProps) {
   const [editMode, setEditMode] = useState(false);
@@ -185,6 +187,8 @@ export function CvStudioView({
   const [patchedCount, setPatchedCount] = useState<number>(0);
 
   const [boostOpen, setBoostOpen] = useState(false);
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [changeRequestText, setChangeRequestText] = useState('');
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const evidenceInputRef = useRef<HTMLInputElement>(null);
 
@@ -1183,7 +1187,7 @@ export function CvStudioView({
                       result.sections.map((sec, idx) => (
                         <tr key={`sec-row-${sec.heading}-${idx}`} className="cv-section-row">
                           <td
-                            className={`pb-4 ${
+                            className={`${idx === result.sections.length - 1 ? 'pb-2 print:pb-0' : 'pb-4 print:pb-3'} ${
                               isEuropass
                                 ? 'px-7 sm:px-9 europass-print-pad'
                                 : 'px-7 sm:px-10 print-page-body'
@@ -1233,27 +1237,73 @@ export function CvStudioView({
             )}
 
             <div
-              className={`rounded-3xl border p-5 space-y-2.5 ${
+              className={`rounded-3xl border p-5 space-y-3 ${
                 subtleAdditionCount > 0
                   ? 'border-amber-300/90 bg-amber-50/80'
                   : 'border-violet-200 bg-violet-50/70'
               }`}
             >
-              <h3
-                className={`text-sm font-bold flex items-center gap-2 ${
-                  subtleAdditionCount > 0 ? 'text-amber-950' : 'text-violet-950'
-                }`}
-              >
-                <ShieldCheck
-                  className={`h-4 w-4 ${
-                    subtleAdditionCount > 0 ? 'text-amber-700' : 'text-violet-700'
+              <div className="flex items-start justify-between gap-2">
+                <h3
+                  className={`text-sm font-bold flex items-center gap-2 ${
+                    subtleAdditionCount > 0 ? 'text-amber-950' : 'text-violet-950'
                   }`}
-                />
-                {subtleAdditionCount > 0
-                  ? `Subtle Boosts Added (${subtleAdditionCount}) — Review Before Sending`
-                  : 'Subtle Boosts & Review Notes'}
-              </h3>
+                >
+                  <ShieldCheck
+                    className={`h-4 w-4 shrink-0 ${
+                      subtleAdditionCount > 0 ? 'text-amber-700' : 'text-violet-700'
+                    }`}
+                  />
+                  {subtleAdditionCount > 0
+                    ? `Subtle Boosts Added (${subtleAdditionCount}) — Review Before Sending`
+                    : 'Subtle Boosts & Review Notes'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setChangeOpen((o) => !o)}
+                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-400/70 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-100/70 transition"
+                >
+                  <Edit3 className="h-3 w-3" />
+                  {changeOpen ? 'Close' : 'Change'}
+                </button>
+              </div>
               <p className="text-xs text-slate-800/90 leading-relaxed">{result.transparencyReport}</p>
+
+              {changeOpen && (
+                <div className="pt-2 border-t border-amber-300/50 space-y-2.5">
+                  <label
+                    htmlFor="cv-change-request"
+                    className="block text-xs font-bold text-slate-900"
+                  >
+                    What do you want to change?
+                  </label>
+                  <textarea
+                    id="cv-change-request"
+                    rows={3}
+                    value={changeRequestText}
+                    onChange={(e) => setChangeRequestText(e.target.value)}
+                    placeholder="e.g. Remove minibar checks, add basic German (A1), tone down the cleaning claims, or keep my hackathon project..."
+                    className="w-full rounded-xl border border-amber-300 bg-white p-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/15"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!changeRequestText.trim()}
+                      onClick={() => {
+                        const req = changeRequestText.trim();
+                        if (!req) return;
+                        setChangeOpen(false);
+                        setChangeRequestText('');
+                        onRevise(req);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl chameleon-gradient px-4 py-2 text-xs font-bold text-white shadow-sm hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed transition"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-yellow-100" />
+                      Apply Changes
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-3.5">

@@ -1,9 +1,9 @@
 import type {
+  CitationSource,
   FitAuditResult,
   TailorMode,
   TailorResult,
   UploadedAttachment,
-  WebResearchOutput,
 } from '../types';
 
 function serializeAttachment(att: UploadedAttachment | null) {
@@ -52,30 +52,29 @@ export function formatGeminiError(err: unknown): string {
   return msg;
 }
 
-export async function researchRoleOnline(params: {
-  jobOffer: string;
-  roleHint?: string;
-  companyHint?: string;
-}): Promise<WebResearchOutput> {
-  return callGeminiApi<WebResearchOutput>({
-    action: 'research',
-    jobOffer: params.jobOffer,
-    roleHint: params.roleHint ?? '',
-    companyHint: params.companyHint ?? '',
-  });
-}
-
 export async function analyzeAndTailorCv(params: {
   cvAttachment: UploadedAttachment;
   jobOffer: string;
+  roleHint?: string;
+  companyHint?: string;
+}): Promise<{
+  audit: FitAuditResult;
+  tailorResult: TailorResult;
+  sources: CitationSource[];
   researchReport: string;
-}): Promise<{ audit: FitAuditResult; tailorResult: TailorResult }> {
-  return callGeminiApi<{ audit: FitAuditResult; tailorResult: TailorResult }>({
+}> {
+  return callGeminiApi<{
+    audit: FitAuditResult;
+    tailorResult: TailorResult;
+    sources: CitationSource[];
+    researchReport: string;
+  }>({
     action: 'analyze_and_tailor',
     cvText: '',
     cvAttachment: serializeAttachment(params.cvAttachment),
     jobOffer: params.jobOffer,
-    researchReport: params.researchReport,
+    roleHint: params.roleHint ?? '',
+    companyHint: params.companyHint ?? '',
   });
 }
 
@@ -100,5 +99,22 @@ export async function tailorCv(params: {
     gapAnswers: params.gapAnswers,
     generalAchievementNote: params.generalAchievementNote,
     evidenceFiles: params.evidenceFiles.map((f) => serializeAttachment(f)).filter(Boolean),
+  });
+}
+
+export async function reviseTailoredCv(params: {
+  cvAttachment: UploadedAttachment;
+  jobOffer: string;
+  audit: FitAuditResult;
+  currentResult: TailorResult;
+  changeRequest: string;
+}): Promise<TailorResult> {
+  return callGeminiApi<TailorResult>({
+    action: 'revise',
+    cvAttachment: serializeAttachment(params.cvAttachment),
+    jobOffer: params.jobOffer,
+    audit: params.audit,
+    currentResult: params.currentResult,
+    changeRequest: params.changeRequest,
   });
 }
