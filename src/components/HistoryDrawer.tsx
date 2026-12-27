@@ -68,11 +68,11 @@ export function HistoryDrawer({
                 </div>
                 <div className="flex items-center justify-between pt-1">
                   <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-code font-semibold text-slate-700">
-                    {s.originalScore}%
+                    {s.originalScore}/100
                     {s.tailorResult && (
                       <>
                         <ArrowRight className="h-3 w-3 text-emerald-600" />
-                        <span className="text-emerald-700">{s.newScore}%</span>
+                        <span className="text-emerald-700">{s.newScore}/100</span>
                       </>
                     )}
                   </span>

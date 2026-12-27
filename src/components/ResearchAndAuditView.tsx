@@ -7,12 +7,14 @@ import {
   ExternalLink,
   FilePlus2,
   Globe,
+  LayoutTemplate,
   MessageSquareText,
   PenLine,
   ShieldCheck,
   Sparkles,
   ThumbsUp,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -38,7 +40,7 @@ interface ResearchAndAuditViewProps {
 }
 
 function ScoreRing({ score }: { score: number }) {
-  const radius = 42;
+  const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, score));
   const offset = circumference - (clamped / 100) * circumference;
@@ -46,8 +48,8 @@ function ScoreRing({ score }: { score: number }) {
     clamped >= 90 ? '#059669' : clamped >= 75 ? '#0D9488' : clamped >= 55 ? '#D97706' : '#E11D48';
 
   return (
-    <div className="relative h-28 w-28 shrink-0 flex items-center justify-center">
-      <svg className="h-28 w-28 -rotate-90" viewBox="0 0 100 100">
+    <div className="relative h-32 w-32 shrink-0 flex items-center justify-center">
+      <svg className="h-32 w-32 -rotate-90" viewBox="0 0 100 100">
         <circle cx="50" cy="50" r={radius} fill="none" stroke="#E2E8F0" strokeWidth="8" />
         <circle
           cx="50"
@@ -63,8 +65,33 @@ function ScoreRing({ score }: { score: number }) {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-2xl font-bold font-code text-slate-900">{clamped}%</span>
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Fit Score</span>
+        <div className="flex items-baseline gap-0.5">
+          <span className="text-3xl font-bold font-code text-slate-900">{clamped}</span>
+          <span className="text-xs font-code font-semibold text-slate-400">/100</span>
+        </div>
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+          Fit Rating
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function SubScoreBar({ label, value }: { label: string; value: number }) {
+  const clamped = Math.max(0, Math.min(100, value));
+  const barColor =
+    clamped >= 85 ? 'bg-emerald-500' : clamped >= 68 ? 'bg-teal-500' : clamped >= 50 ? 'bg-amber-500' : 'bg-rose-500';
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-medium text-slate-600">{label}</span>
+        <span className="font-code font-semibold text-slate-900">{clamped}/100</span>
+      </div>
+      <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+          style={{ width: `${clamped}%` }}
+        />
       </div>
     </div>
   );
@@ -83,7 +110,9 @@ export function ResearchAndAuditView({
   onBackToInput,
   onRunTailor,
 }: ResearchAndAuditViewProps) {
-  const [branchChoice, setBranchChoice] = useState<'none' | 'yes_achievements' | 'no_writing_only'>('none');
+  const [branchChoice, setBranchChoice] = useState<
+    'none' | 'yes_achievements' | 'no_writing_only' | 'no_plausible_stretch'
+  >('none');
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const evidenceInputRef = useRef<HTMLInputElement>(null);
 
@@ -109,7 +138,7 @@ export function ResearchAndAuditView({
 
   return (
     <div className="space-y-6 pb-8">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBackToInput}
@@ -124,46 +153,74 @@ export function ResearchAndAuditView({
         </div>
       </div>
 
-      {/* Verdict Summary Card */}
+      {/* Prominent Rating Out of 100 Card */}
       <section
-        className={`rounded-2xl border p-6 chameleon-paper flex flex-col md:flex-row items-start md:items-center gap-6 ${
+        className={`rounded-2xl border p-6 chameleon-paper space-y-5 ${
           audit.shouldLeaveAsIs
             ? 'border-emerald-300 bg-gradient-to-br from-emerald-50 via-white to-teal-50/50'
             : 'border-slate-200 bg-white'
         }`}
       >
-        <ScoreRing score={audit.matchScore} />
-        <div className="flex-1 space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                audit.verdict === 'perfect_fit'
-                  ? 'bg-emerald-600 text-white'
-                  : audit.verdict === 'minor_polish'
-                    ? 'bg-teal-100 text-teal-900'
-                    : 'bg-amber-100 text-amber-900'
-              }`}
-            >
-              {audit.verdict === 'perfect_fit' ? (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Perfect Match — Leave It As-Is!
-                </>
-              ) : audit.verdict === 'minor_polish' ? (
-                <>
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Strong Base — Light Tailoring Recommended
-                </>
-              ) : (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Adjustments Recommended ({audit.gaps.length} gap{audit.gaps.length === 1 ? '' : 's'} found)
-                </>
-              )}
-            </span>
+        <div className="flex flex-col md:flex-row items-start md:items-center gap-6">
+          <ScoreRing score={audit.matchScore} />
+          <div className="flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                  audit.verdict === 'perfect_fit'
+                    ? 'bg-emerald-600 text-white'
+                    : audit.verdict === 'minor_polish'
+                      ? 'bg-teal-100 text-teal-900'
+                      : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                {audit.verdict === 'perfect_fit' ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {audit.matchScore}/100 — {audit.ratingLabel || 'Perfect Fit — Leave It As-Is'}
+                  </>
+                ) : audit.verdict === 'minor_polish' ? (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {audit.matchScore}/100 — {audit.ratingLabel || 'Strong Fit — Light Tailoring'}
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    {audit.matchScore}/100 — {audit.ratingLabel || 'Needs Tailoring'}
+                  </>
+                )}
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">
+                <LayoutTemplate className="h-3.5 w-3.5 text-emerald-700" />
+                Original Template Locked
+              </span>
+            </div>
+            <h2 className="font-editorial text-3xl text-[#0B221B]">{audit.verdictHeadline}</h2>
+            <p className="text-sm text-slate-600 leading-relaxed">{audit.verdictExplanation}</p>
           </div>
-          <h2 className="font-editorial text-3xl text-[#0B221B]">{audit.verdictHeadline}</h2>
-          <p className="text-sm text-slate-600 leading-relaxed">{audit.verdictExplanation}</p>
+        </div>
+
+        {/* 4-Pillar Score Breakdown out of 100 */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 border-t border-slate-100 pt-4">
+          <SubScoreBar label="Skills Match" value={audit.subScores.skillsMatch} />
+          <SubScoreBar label="Experience Relevance" value={audit.subScores.experienceRelevance} />
+          <SubScoreBar label="ATS & Impact" value={audit.subScores.atsAndImpact} />
+          <SubScoreBar label="Reddit / Role Benchmark" value={audit.subScores.roleBenchmarkFit} />
+        </div>
+
+        {/* Detected Template Preservation Banner */}
+        <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <span>
+            <strong className="text-slate-800">Preserved Template:</strong>{' '}
+            {audit.detectedTemplate.templateSummary}
+          </span>
+          {audit.detectedTemplate.sectionOrder.length > 0 && (
+            <span className="font-code text-[11px] text-slate-500">
+              Sections: {audit.detectedTemplate.sectionOrder.join(' → ')}
+            </span>
+          )}
         </div>
       </section>
 
@@ -180,7 +237,9 @@ export function ResearchAndAuditView({
               </h3>
               <p className="text-xs text-slate-500">
                 Live insights gathered via Gemini Google Search grounding
-                {sources.length > 0 ? ` (${redditSources.length} Reddit, ${webSources.length} web sources)` : ''}
+                {sources.length > 0
+                  ? ` (${redditSources.length} Reddit, ${webSources.length} web sources)`
+                  : ''}
               </p>
             </div>
           </div>
@@ -208,7 +267,7 @@ export function ResearchAndAuditView({
 
           <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-4 space-y-2">
             <h4 className="text-xs font-bold uppercase tracking-wider text-teal-800">
-              Formatting Consensus
+              Content Priorities
             </h4>
             <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
               {audit.formattingConsensus.map((item, idx) => (
@@ -235,7 +294,6 @@ export function ResearchAndAuditView({
           </div>
         </div>
 
-        {/* Clickable Citations */}
         {sources.length > 0 && (
           <div className="pt-1 space-y-2">
             <p className="text-xs font-semibold text-slate-500">Live Grounded Sources</p>
@@ -304,7 +362,7 @@ export function ResearchAndAuditView({
             {audit.atsKeywordsMissing.length > 0 && (
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 mb-1.5">
-                  Missing or Buried ({audit.atsKeywordsMissing.length})
+                  Missing or Under-Emphasized ({audit.atsKeywordsMissing.length})
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {audit.atsKeywordsMissing.map((kw, i) => (
@@ -331,12 +389,11 @@ export function ResearchAndAuditView({
             </div>
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-emerald-950">
-                Recommendation: Leave Your CV As-Is and Apply Confidently!
+                Rated {audit.matchScore}/100 — Leave Your CV As-Is and Apply Confidently!
               </h3>
               <p className="text-sm text-emerald-900/90 leading-relaxed">
                 Your CV already hits the core requirements, ATS keywords, and Reddit hiring benchmarks for{' '}
-                <strong>{audit.roleTitle}</strong>. Over-editing a strong resume can dilute authenticity — you
-                are ready to submit it directly.
+                <strong>{audit.roleTitle}</strong>. Over-editing isn&apos;t necessary.
               </p>
             </div>
           </div>
@@ -354,7 +411,7 @@ export function ResearchAndAuditView({
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-4 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-50 transition"
             >
               <Sparkles className="h-4 w-4 text-emerald-600" />
-              Still Apply Light ATS Polish Anyway
+              Apply Light Polish (Keep Original Template)
             </button>
           </div>
         </section>
@@ -369,8 +426,7 @@ export function ResearchAndAuditView({
               Do you have achievements or proof to support these missing requirements?
             </h3>
             <p className="text-sm text-slate-600">
-              Here is what the job offer asks for that isn&apos;t obvious on your CV yet. Choose how you want
-              Chameleon to tailor your CV:
+              Your original CV template stays locked — choose how you want Chameleon to update the information inside it:
             </p>
           </div>
 
@@ -402,8 +458,8 @@ export function ResearchAndAuditView({
             </div>
           )}
 
-          {/* YES vs NO Branch Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* 3-Path Choice Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <button
               type="button"
               onClick={() => setBranchChoice('yes_achievements')}
@@ -413,22 +469,16 @@ export function ResearchAndAuditView({
                   : 'border-slate-200 bg-white hover:border-emerald-300'
               }`}
             >
-              <div className="flex items-center gap-3 mb-2">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+              <div className="flex items-center gap-2.5 mb-2">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 shrink-0">
                   <Award className="h-5 w-5" />
                 </div>
-                <div>
-                  <p className="text-sm font-bold text-slate-900">
-                    Yes — I have supporting achievements
-                  </p>
-                  <p className="text-xs text-emerald-700 font-medium">
-                    Upload certificates, projects, or type your proof
-                  </p>
-                </div>
+                <p className="text-sm font-bold text-slate-900">
+                  Yes — Upload / add my achievements
+                </p>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Add real projects, metrics, coursework, or upload PDFs/screenshots/docs so Chameleon weaves
-                your verified achievements seamlessly into the CV.
+                Add real projects, metrics, or upload certificates/PDFs so Chameleon integrates your proof directly into your template.
               </p>
             </button>
 
@@ -441,22 +491,38 @@ export function ResearchAndAuditView({
                   : 'border-slate-200 bg-white hover:border-teal-300'
               }`}
             >
-              <div className="flex items-center gap-3 mb-2">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-100 text-teal-700">
+              <div className="flex items-center gap-2.5 mb-2">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-100 text-teal-700 shrink-0">
                   <PenLine className="h-5 w-5" />
                 </div>
-                <div>
-                  <p className="text-sm font-bold text-slate-900">
-                    No — Tailor with writing &amp; highlighting only
-                  </p>
-                  <p className="text-xs text-teal-700 font-medium">
-                    Zero fabrication • Make your existing skills shine
-                  </p>
-                </div>
+                <p className="text-sm font-bold text-slate-900">
+                  No — Writing &amp; highlighting only
+                </p>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Chameleon keeps 100% of your facts honest — sharpening action verbs, mirroring ATS keywords,
-                and promoting your most relevant existing skills to the front.
+                Zero added claims. Rewrites wording with stronger verbs, ATS phrasing, and brings your best matching existing skills forward.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBranchChoice('no_plausible_stretch')}
+              className={`text-left rounded-2xl border-2 p-5 transition ${
+                branchChoice === 'no_plausible_stretch'
+                  ? 'border-amber-500 bg-amber-50/70 ring-4 ring-amber-500/15'
+                  : 'border-slate-200 bg-white hover:border-amber-300'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 mb-2">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                  <Wand2 className="h-5 w-5" />
+                </div>
+                <p className="text-sm font-bold text-slate-900">
+                  No — Allow light, plausible additions
+                </p>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Subtle, hard-to-disprove skill &amp; workflow additions to bridge gaps — never fakes employers, dates, degrees, or verifiable IDs.
               </p>
             </button>
           </div>
@@ -508,7 +574,6 @@ export function ResearchAndAuditView({
                 </div>
               </div>
 
-              {/* Supporting Files Uploader */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold text-emerald-950 flex items-center gap-1.5">
@@ -574,23 +639,22 @@ export function ResearchAndAuditView({
                   className="inline-flex items-center gap-2 rounded-xl chameleon-gradient px-6 py-3 text-sm font-semibold text-white shadow-md hover:brightness-110 transition"
                 >
                   <Sparkles className="h-4 w-4 text-emerald-300" />
-                  Tailor CV With My Achievements
+                  Tailor Inside My Original Template
                 </button>
               </div>
             </div>
           )}
 
-          {/* Expanded NO Panel */}
+          {/* Expanded NO — Writing Only Panel */}
           {branchChoice === 'no_writing_only' && (
             <div className="rounded-2xl border border-teal-200 bg-teal-50/50 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 <ShieldCheck className="h-5 w-5 text-teal-700 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <p className="text-sm font-bold text-teal-950">Honesty Lock Activated</p>
+                  <p className="text-sm font-bold text-teal-950">Strict Writing &amp; Highlighting Mode</p>
                   <p className="text-xs text-teal-900/90 leading-relaxed">
-                    Chameleon will <strong>not</strong> invent experience or unverified tools. It will
-                    rewrite your bullets with stronger impact verbs, align terminology with ATS phrasing,
-                    and bring your most relevant existing skills front-and-center.
+                    Zero added claims — keeps every fact strictly from your CV while sharpening wording,
+                    aligning ATS keywords, and keeping your original template intact.
                   </p>
                 </div>
               </div>
@@ -601,6 +665,34 @@ export function ResearchAndAuditView({
               >
                 <PenLine className="h-4 w-4 text-emerald-300" />
                 Make My Skills Shine
+              </button>
+            </div>
+          )}
+
+          {/* Expanded NO — Light Plausible Stretch Panel */}
+          {branchChoice === 'no_plausible_stretch' && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50/60 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Wand2 className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-amber-950">
+                    Smart Plausible Additions (Low-Risk Guardrails On)
+                  </p>
+                  <p className="text-xs text-amber-950/85 leading-relaxed">
+                    Bridges missing requirements with subtle, realistic, hard-to-disprove details (adjacent
+                    tools, workflow habits, soft skills, modest framing) while <strong>never</strong>{' '}
+                    fabricating verifiable facts like employers, job titles, dates, degrees, or credential
+                    IDs. Every added phrase is clearly tagged so you can review, edit, or remove it.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onRunTailor('plausible_stretch')}
+                className="shrink-0 inline-flex items-center gap-2 rounded-xl bg-amber-700 px-6 py-3 text-sm font-semibold text-white shadow-md hover:bg-amber-800 transition"
+              >
+                <Wand2 className="h-4 w-4 text-amber-200" />
+                Tailor With Light Additions
               </button>
             </div>
           )}

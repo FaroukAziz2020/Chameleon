@@ -1,5 +1,6 @@
 import mammoth from 'mammoth';
 import type { UploadedAttachment } from '../types';
+import { extractDocxParagraphs } from './docxTemplatePatcher';
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -39,17 +40,41 @@ export async function parseUploadedFile(file: File): Promise<UploadedAttachment>
     file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   ) {
     const buffer = await file.arrayBuffer();
-    const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-    const textContent = result.value.trim();
-    if (!textContent) {
-      throw new Error(`Could not extract readable text from ${file.name}. Try saving as PDF or pasting the text.`);
+    // Keep a clean clone of the binary .docx so we can patch word/document.xml in-place later
+    const clonedBuffer = buffer.slice(0);
+    const [mammothResult, docxParagraphs] = await Promise.all([
+      mammoth.extractRawText({ arrayBuffer: buffer }),
+      extractDocxParagraphs(clonedBuffer),
+    ]);
+    const textContent = mammothResult.value.trim();
+    if (!textContent && docxParagraphs.length === 0) {
+      throw new Error(
+        `Could not extract readable text from ${file.name}. Try saving as PDF or pasting the text.`
+      );
     }
     return {
       id,
       name: file.name,
-      mimeType: 'text/plain',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       sizeBytes: file.size,
       kind: 'docx',
+      textContent: textContent || docxParagraphs.map((p) => p.text).join('\n'),
+      docxArrayBuffer: clonedBuffer,
+      docxParagraphs,
+    };
+  }
+
+  if (ext === 'tex') {
+    const textContent = (await file.text()).trim();
+    if (!textContent) {
+      throw new Error(`${file.name} appears to be empty.`);
+    }
+    return {
+      id,
+      name: file.name,
+      mimeType: 'text/x-tex',
+      sizeBytes: file.size,
+      kind: 'latex',
       textContent,
     };
   }
@@ -75,7 +100,7 @@ export async function parseUploadedFile(file: File): Promise<UploadedAttachment>
 
   if (
     file.type.startsWith('text/') ||
-    ['txt', 'md', 'markdown', 'tex', 'json', 'csv'].includes(ext)
+    ['txt', 'md', 'markdown', 'json', 'csv'].includes(ext)
   ) {
     const textContent = (await file.text()).trim();
     if (!textContent) {
@@ -92,6 +117,6 @@ export async function parseUploadedFile(file: File): Promise<UploadedAttachment>
   }
 
   throw new Error(
-    `Unsupported file type (${file.name}). Upload PDF, DOCX, TXT, MD, or an image (PNG/JPG/WEBP).`
+    `Unsupported file type (${file.name}). Upload DOCX, PDF, TEX, TXT, MD, or an image (PNG/JPG/WEBP).`
   );
 }

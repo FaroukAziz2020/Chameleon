@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   ArrowRight,
   Briefcase,
+  FileCheck2,
   FileText,
   Globe,
   KeyRound,
@@ -54,7 +55,7 @@ export function InputStudio({
     try {
       const parsed = await parseUploadedFile(file);
       setCvAttachment(parsed);
-      if (parsed.textContent && !cvText.trim()) {
+      if (parsed.textContent && parsed.kind !== 'docx' && !cvText.trim()) {
         setCvText(parsed.textContent);
       }
     } catch (err) {
@@ -79,15 +80,15 @@ export function InputStudio({
       <section className="text-center max-w-3xl mx-auto pt-3 space-y-4">
         <div className="inline-flex items-center gap-2 rounded-full border border-emerald-900/10 bg-white px-3.5 py-1.5 text-xs font-medium text-emerald-900 shadow-xs">
           <Globe className="h-3.5 w-3.5 text-emerald-600" />
-          Live Reddit &amp; Web Consensus + Honest Gap-Aware CV Tailoring
+          Live Reddit &amp; Web Research • 100-Point Fit Rating • Original Template Preserved
         </div>
         <h1 className="font-editorial text-4xl sm:text-5xl md:text-6xl tracking-tight text-[#0B221B] leading-[1.06]">
-          Adapt your CV to any role — <span className="italic chameleon-accent-text">without faking a word.</span>
+          Keep your template. <span className="italic chameleon-accent-text">Adapt every word to win.</span>
         </h1>
         <p className="text-sm sm:text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">
-          Chameleon searches Reddit &amp; top hiring guides for what wins interviews in your target role,
-          checks if your CV is already perfect (and tells you to leave it if it is!), or asks for your
-          real achievements — and if not, makes your existing skills shine.
+          Chameleon searches Reddit &amp; online hiring guides for your target role, rates your CV out of 100,
+          respects your exact original CV template, leaves it untouched if it&apos;s already a great fit, or
+          tailors only the content — with your real achievements, pure writing polish, or light plausible additions.
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -122,8 +123,10 @@ export function InputStudio({
                 <FileText className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-base font-semibold text-slate-900">1. Your Current CV</h2>
-                <p className="text-xs text-slate-500">Upload PDF / DOCX / TXT or paste directly</p>
+                <h2 className="text-base font-semibold text-slate-900">1. Your Original CV</h2>
+                <p className="text-xs text-slate-500">
+                  We respect your template — only the info gets edited
+                </p>
               </div>
             </div>
             {(cvText || cvAttachment) && (
@@ -164,7 +167,7 @@ export function InputStudio({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.docx,.txt,.md,.tex,.png,.jpg,.jpeg,.webp"
+              accept=".docx,.pdf,.tex,.txt,.md,.png,.jpg,.jpeg,.webp"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -177,7 +180,8 @@ export function InputStudio({
               Drop your CV here, or <span className="text-emerald-700 underline">browse files</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Supports native PDF reading, Word (.docx), Markdown, and plain text
+              <strong>.DOCX</strong> (100% in-place template patching) • <strong>.TEX</strong> (LaTeX preserved) •{' '}
+              <strong>.PDF</strong> (layout matched) • <strong>.TXT / .MD</strong>
             </p>
           </div>
 
@@ -190,12 +194,18 @@ export function InputStudio({
           {cvAttachment && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
-                <FileText className="h-4 w-4 text-emerald-700 shrink-0" />
+                <FileCheck2 className="h-4 w-4 text-emerald-700 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-emerald-950 truncate">{cvAttachment.name}</p>
-                  <p className="text-[11px] text-emerald-800/80">
-                    {cvAttachment.kind.toUpperCase()} • {formatFileSize(cvAttachment.sizeBytes)}
-                    {cvAttachment.kind === 'pdf' ? ' • Gemini reads layout & text natively' : ''}
+                  <p className="text-[11px] text-emerald-800/85">
+                    {cvAttachment.kind.toUpperCase()} • {formatFileSize(cvAttachment.sizeBytes)} •{' '}
+                    {cvAttachment.kind === 'docx'
+                      ? `In-place Word template locked (${cvAttachment.docxParagraphs?.length ?? 0} paragraphs)`
+                      : cvAttachment.kind === 'latex'
+                        ? 'LaTeX template & macros locked'
+                        : cvAttachment.kind === 'pdf'
+                          ? 'Original PDF layout will be preserved'
+                          : 'Original text structure locked'}
                   </p>
                 </div>
               </div>
@@ -212,9 +222,9 @@ export function InputStudio({
 
           <div className="flex-1 flex flex-col gap-1.5">
             <label htmlFor="cv-textarea" className="text-xs font-medium text-slate-600">
-              {cvAttachment?.kind === 'pdf'
-                ? 'Optional extra notes (your PDF is already attached above)'
-                : 'Or paste your CV text here'}
+              {cvAttachment
+                ? 'Optional extra notes (your uploaded CV template is locked above)'
+                : 'Or paste your CV text here (original sections & format preserved)'}
             </label>
             <textarea
               id="cv-textarea"
@@ -308,11 +318,11 @@ export function InputStudio({
           className="group inline-flex items-center gap-2.5 rounded-2xl chameleon-gradient px-8 py-4 text-base font-semibold text-white shadow-lg shadow-emerald-950/20 hover:shadow-xl hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed transition"
         >
           <Sparkles className="h-5 w-5 text-emerald-300" />
-          {hasApiKey ? 'Research Reddit & Audit My CV' : 'Connect Gemini API to Start'}
+          {hasApiKey ? 'Research Reddit & Rate My CV (/100)' : 'Connect Gemini API to Start'}
           <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
         </button>
         <p className="text-xs text-slate-500 text-center">
-          Step 1: Live Google &amp; Reddit search for winning CVs in this role • Step 2: Honest fit audit before any edits
+          Step 1: Live Google &amp; Reddit search • Step 2: Fit Rating out of 100 + Original Template Lock
         </p>
       </div>
     </div>

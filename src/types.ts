@@ -43,14 +43,21 @@ export const GEMINI_MODELS: GeminiModelOption[] = [
   },
 ];
 
+export interface DocxParagraphItem {
+  index: number;
+  text: string;
+}
+
 export interface UploadedAttachment {
   id: string;
   name: string;
   mimeType: string;
   sizeBytes: number;
-  kind: 'pdf' | 'docx' | 'text' | 'image';
+  kind: 'pdf' | 'docx' | 'latex' | 'text' | 'image';
   base64?: string;
   textContent?: string;
+  docxArrayBuffer?: ArrayBuffer;
+  docxParagraphs?: DocxParagraphItem[];
 }
 
 export interface CitationSource {
@@ -64,6 +71,25 @@ export interface WebResearchOutput {
   rawReport: string;
   sources: CitationSource[];
   searchQueries: string[];
+}
+
+export interface FitSubScores {
+  skillsMatch: number;
+  experienceRelevance: number;
+  atsAndImpact: number;
+  roleBenchmarkFit: number;
+}
+
+export interface DetectedTemplateProfile {
+  layout: 'single_column' | 'two_column_left' | 'two_column_right';
+  headerStyle: 'centered' | 'left_aligned' | 'colored_banner';
+  fontFamily: 'sans' | 'serif' | 'mono';
+  primaryColorHex: string;
+  accentColorHex: string;
+  dividerStyle: 'thin_line' | 'thick_accent' | 'uppercase_clean' | 'shaded_bar';
+  sectionOrder: string[];
+  sidebarSections: string[];
+  templateSummary: string;
 }
 
 export interface GapItem {
@@ -80,6 +106,9 @@ export interface FitAuditResult {
   companyName: string;
   verdict: 'perfect_fit' | 'minor_polish' | 'needs_tailoring';
   matchScore: number;
+  ratingLabel: string;
+  subScores: FitSubScores;
+  detectedTemplate: DetectedTemplateProfile;
   shouldLeaveAsIs: boolean;
   verdictHeadline: string;
   verdictExplanation: string;
@@ -92,46 +121,42 @@ export interface FitAuditResult {
   gaps: GapItem[];
 }
 
-export type TailorMode = 'evidence_enriched' | 'writing_only' | 'light_polish';
+export type TailorMode =
+  | 'evidence_enriched'
+  | 'writing_only'
+  | 'plausible_stretch'
+  | 'light_polish';
 
-export interface CvSkillGroup {
-  category: string;
-  skills: string[];
-}
+export type PreservedFormat =
+  | 'docx_inplace'
+  | 'latex_inplace'
+  | 'pdf_replica'
+  | 'text_inplace';
 
-export interface CvExperienceItem {
-  role: string;
-  company: string;
-  location: string;
-  dates: string;
-  bullets: string[];
-}
-
-export interface CvProjectItem {
-  name: string;
+export interface TailoredSectionEntry {
+  title: string;
   subtitle: string;
-  dates: string;
+  meta: string;
+  paragraphText: string;
   bullets: string[];
 }
 
-export interface CvEducationItem {
-  degree: string;
-  institution: string;
-  location: string;
-  dates: string;
-  details: string[];
+export interface TailoredSection {
+  heading: string;
+  placement: 'main' | 'sidebar';
+  entries: TailoredSectionEntry[];
 }
 
-export interface TailoredCvData {
+export interface TailoredCvHeader {
   fullName: string;
   headline: string;
   contactLine: string;
-  summary: string;
-  skillGroups: CvSkillGroup[];
-  experience: CvExperienceItem[];
-  projects: CvProjectItem[];
-  education: CvEducationItem[];
-  certifications: string[];
+}
+
+export interface DocxReplacement {
+  paragraphIndex: number;
+  originalText: string;
+  newText: string;
 }
 
 export interface CvChangeItem {
@@ -139,21 +164,32 @@ export interface CvChangeItem {
   beforeSnippet: string;
   afterSnippet: string;
   reason: string;
-  tag: 'achievement' | 'keyword' | 'reframing' | 'highlight' | 'reddit_consensus';
+  tag:
+    | 'achievement'
+    | 'keyword'
+    | 'reframing'
+    | 'highlight'
+    | 'reddit_consensus'
+    | 'plausible_addition';
+  isSubtleAddition: boolean;
 }
 
 export interface TailorResult {
   newMatchScore: number;
+  newSubScores: FitSubScores;
   tailoringModeUsed: TailorMode;
+  preservedFormat: PreservedFormat;
+  templatePreservationNote: string;
   executiveNote: string;
   skillsHighlighted: string[];
-  honestyReport: string;
+  transparencyReport: string;
   interviewPrepTips: string[];
   changesMade: CvChangeItem[];
-  cv: TailoredCvData;
+  docxReplacements: DocxReplacement[];
+  preservedRawText: string;
+  headerBlock: TailoredCvHeader;
+  sections: TailoredSection[];
 }
-
-export type CvTemplateId = 'classic_ats' | 'modern_editorial' | 'compact_tech';
 
 export interface SavedTailorSession {
   id: string;

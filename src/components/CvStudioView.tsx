@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,39 +8,36 @@ import {
   Edit3,
   ExternalLink,
   FileDown,
+  LayoutTemplate,
   Lightbulb,
   Printer,
   ShieldCheck,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import type {
   CitationSource,
-  CvTemplateId,
+  DocxReplacement,
   FitAuditResult,
-  TailoredCvData,
   TailorResult,
+  UploadedAttachment,
 } from '../types';
 import {
-  cvToMarkdown,
-  cvToPlainText,
-  downloadDocx,
+  downloadReplicaDocx,
   downloadTextFile,
+  sectionsToPlainText,
 } from '../utils/cvExporter';
+import { patchDocxInPlace, triggerBlobDownload } from '../utils/docxTemplatePatcher';
 
 interface CvStudioViewProps {
   audit: FitAuditResult;
   sources: CitationSource[];
+  cvAttachment: UploadedAttachment | null;
   result: TailorResult;
-  onUpdateCv: (nextCv: TailoredCvData) => void;
+  onUpdateResult: (next: TailorResult) => void;
   onBackToAudit: () => void;
   onStartNew: () => void;
 }
-
-const TEMPLATES: Array<{ id: CvTemplateId; label: string }> = [
-  { id: 'classic_ats', label: 'Classic ATS' },
-  { id: 'modern_editorial', label: 'Modern Editorial' },
-  { id: 'compact_tech', label: 'Compact Tech' },
-];
 
 const TAG_STYLES: Record<string, string> = {
   achievement: 'bg-emerald-100 text-emerald-900 border-emerald-200',
@@ -48,95 +45,234 @@ const TAG_STYLES: Record<string, string> = {
   reframing: 'bg-sky-100 text-sky-900 border-sky-200',
   highlight: 'bg-lime-100 text-lime-900 border-lime-200',
   reddit_consensus: 'bg-orange-100 text-orange-900 border-orange-200',
+  plausible_addition: 'bg-amber-100 text-amber-950 border-amber-300',
 };
+
+function safeHex(val: string | undefined, fallback: string): string {
+  const cleaned = (val ?? '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(cleaned) ? cleaned : fallback;
+}
 
 export function CvStudioView({
   audit,
   sources,
+  cvAttachment,
   result,
-  onUpdateCv,
+  onUpdateResult,
   onBackToAudit,
   onStartNew,
 }: CvStudioViewProps) {
-  const [template, setTemplate] = useState<CvTemplateId>('classic_ats');
   const [editMode, setEditMode] = useState(false);
   const [copied, setCopied] = useState(false);
   const [downloadingDocx, setDownloadingDocx] = useState(false);
-  const { cv } = result;
+  const [patchedDocxBlob, setPatchedDocxBlob] = useState<Blob | null>(null);
+  const [patchedDocxHtml, setPatchedDocxHtml] = useState<string>('');
+  const [patchedCount, setPatchedCount] = useState<number>(0);
 
+  const tpl = audit.detectedTemplate;
+  const primaryColor = safeHex(tpl.primaryColorHex, '#111827');
+  const accentColor = safeHex(tpl.accentColorHex, '#0F766E');
   const scoreDelta = result.newMatchScore - audit.matchScore;
 
-  const handleCopyPlain = async () => {
-    await navigator.clipboard.writeText(cvToPlainText(cv));
+  const isDocxInPlace =
+    result.preservedFormat === 'docx_inplace' && Boolean(cvAttachment?.docxArrayBuffer);
+  const isLatexInPlace = result.preservedFormat === 'latex_inplace';
+  const isTextInPlace = result.preservedFormat === 'text_inplace';
+
+  // Patch the user's actual original .docx file whenever docxReplacements change
+  useEffect(() => {
+    let cancelled = false;
+    if (!isDocxInPlace || !cvAttachment?.docxArrayBuffer) {
+      setPatchedDocxBlob(null);
+      setPatchedDocxHtml('');
+      return;
+    }
+    const run = async () => {
+      try {
+        const patched = await patchDocxInPlace(
+          cvAttachment.docxArrayBuffer!,
+          result.docxReplacements.map((r) => ({
+            paragraphIndex: r.paragraphIndex,
+            newText: r.newText,
+          }))
+        );
+        if (!cancelled) {
+          setPatchedDocxBlob(patched.blob);
+          setPatchedDocxHtml(patched.previewHtml);
+          setPatchedCount(patched.appliedCount);
+        }
+      } catch {
+        if (!cancelled) {
+          setPatchedDocxBlob(null);
+          setPatchedDocxHtml('');
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [isDocxInPlace, cvAttachment?.docxArrayBuffer, result.docxReplacements]);
+
+  const handleCopyText = async () => {
+    await navigator.clipboard.writeText(sectionsToPlainText(result));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownloadMd = () => {
-    const slug = `${cv.fullName}_${audit.roleTitle}`.replace(/[^a-z0-9]+/gi, '_');
-    downloadTextFile(cvToMarkdown(cv), `${slug}.md`, 'text/markdown;charset=utf-8');
-  };
-
-  const handleDownloadDocx = async () => {
+  const handleDownloadPrimaryDocx = async () => {
+    const slug = `${result.headerBlock.fullName || 'CV'}_${audit.roleTitle}`
+      .replace(/[^a-z0-9]+/gi, '_')
+      .replace(/^_+|_+$/g, '');
+    if (isDocxInPlace && patchedDocxBlob) {
+      triggerBlobDownload(patchedDocxBlob, `${slug}_Tailored.docx`);
+      return;
+    }
     setDownloadingDocx(true);
     try {
-      await downloadDocx(cv, `${cv.fullName}_${audit.roleTitle}`);
+      await downloadReplicaDocx(result, tpl, `${slug}_Tailored`);
     } finally {
       setDownloadingDocx(false);
     }
   };
 
-  const updateExperienceBullet = (expIdx: number, bulletIdx: number, val: string) => {
-    const nextExp = cv.experience.map((exp, i) =>
-      i === expIdx
-        ? { ...exp, bullets: exp.bullets.map((b, bi) => (bi === bulletIdx ? val : b)) }
-        : exp
-    );
-    onUpdateCv({ ...cv, experience: nextExp });
+  const handleDownloadRaw = () => {
+    const ext = isLatexInPlace ? 'tex' : 'txt';
+    const mime = isLatexInPlace ? 'text/x-tex;charset=utf-8' : 'text/plain;charset=utf-8';
+    const slug = `${result.headerBlock.fullName || 'CV'}_${audit.roleTitle}`
+      .replace(/[^a-z0-9]+/gi, '_')
+      .replace(/^_+|_+$/g, '');
+    downloadTextFile(sectionsToPlainText(result), `${slug}_Tailored.${ext}`, mime);
   };
 
-  const updateProjectBullet = (projIdx: number, bulletIdx: number, val: string) => {
-    const nextProj = cv.projects.map((p, i) =>
-      i === projIdx
-        ? { ...p, bullets: p.bullets.map((b, bi) => (bi === bulletIdx ? val : b)) }
-        : p
+  const updateDocxReplacement = (idx: number, nextNewText: string) => {
+    const nextReps: DocxReplacement[] = result.docxReplacements.map((r, i) =>
+      i === idx ? { ...r, newText: nextNewText } : r
     );
-    onUpdateCv({ ...cv, projects: nextProj });
+    onUpdateResult({ ...result, docxReplacements: nextReps });
   };
 
-  const templateClasses = {
-    classic_ats: {
-      wrapper: 'font-sans text-slate-900',
-      headerAlign: 'text-center border-b border-slate-300 pb-3.5',
-      name: 'text-2xl font-bold tracking-tight text-slate-950 uppercase',
-      headline: 'text-xs font-semibold tracking-wide text-slate-700 mt-0.5',
-      sectionTitle:
-        'text-[11px] font-bold uppercase tracking-[0.12em] text-slate-900 border-b border-slate-800 pb-0.5 mb-2',
-      bodyText: 'text-[12.5px] leading-[1.45] text-slate-800',
-    },
-    modern_editorial: {
-      wrapper: 'font-sans text-slate-900',
-      headerAlign: 'text-left border-b-2 border-emerald-800 pb-4',
-      name: 'font-editorial text-4xl font-normal tracking-tight text-[#0B221B]',
-      headline: 'text-sm font-semibold text-emerald-800 mt-1',
-      sectionTitle:
-        'text-[11px] font-bold uppercase tracking-[0.14em] text-emerald-900 border-b border-emerald-200 pb-1 mb-2.5',
-      bodyText: 'text-[12.5px] leading-[1.5] text-slate-700',
-    },
-    compact_tech: {
-      wrapper: 'font-sans text-slate-900',
-      headerAlign: 'text-left border-b border-slate-300 pb-2.5',
-      name: 'text-xl font-bold tracking-tight text-slate-950',
-      headline: 'text-xs font-code font-medium text-teal-800 mt-0.5',
-      sectionTitle:
-        'text-[10.5px] font-code font-bold uppercase tracking-widest text-teal-900 bg-slate-100 px-2 py-0.5 mb-2',
-      bodyText: 'text-[12px] leading-[1.38] text-slate-800',
-    },
-  }[template];
+  const updateSectionBullet = (secIdx: number, entryIdx: number, bulletIdx: number, val: string) => {
+    const nextSections = result.sections.map((sec, si) =>
+      si === secIdx
+        ? {
+            ...sec,
+            entries: sec.entries.map((entry, ei) =>
+              ei === entryIdx
+                ? {
+                    ...entry,
+                    bullets: entry.bullets.map((b, bi) => (bi === bulletIdx ? val : b)),
+                  }
+                : entry
+            ),
+          }
+        : sec
+    );
+    onUpdateResult({ ...result, sections: nextSections });
+  };
+
+  const updateSectionParagraph = (secIdx: number, entryIdx: number, val: string) => {
+    const nextSections = result.sections.map((sec, si) =>
+      si === secIdx
+        ? {
+            ...sec,
+            entries: sec.entries.map((entry, ei) =>
+              ei === entryIdx ? { ...entry, paragraphText: val } : entry
+            ),
+          }
+        : sec
+    );
+    onUpdateResult({ ...result, sections: nextSections });
+  };
+
+  const fontClass =
+    tpl.fontFamily === 'serif'
+      ? 'font-serif'
+      : tpl.fontFamily === 'mono'
+        ? 'font-code'
+        : 'font-sans';
+
+  const mainSections = result.sections.filter((s) => s.placement !== 'sidebar');
+  const sidebarSections = result.sections.filter((s) => s.placement === 'sidebar');
+  const isTwoCol = tpl.layout !== 'single_column' && sidebarSections.length > 0;
+
+  const renderSectionBlock = (sec: TailorResult['sections'][number], secIdx: number) => (
+    <section key={`${sec.heading}-${secIdx}`} className="space-y-2">
+      <h2
+        className="text-[11.5px] font-bold uppercase tracking-[0.1em] pb-1"
+        style={{
+          color: primaryColor,
+          borderBottom:
+            tpl.dividerStyle === 'uppercase_clean'
+              ? 'none'
+              : tpl.dividerStyle === 'thick_accent'
+                ? `2px solid ${accentColor}`
+                : `1px solid ${primaryColor}`,
+          backgroundColor: tpl.dividerStyle === 'shaded_bar' ? '#F1F5F9' : 'transparent',
+          paddingLeft: tpl.dividerStyle === 'shaded_bar' ? '6px' : undefined,
+        }}
+      >
+        {sec.heading}
+      </h2>
+      <div className="space-y-3">
+        {sec.entries.map((entry, entryIdx) => (
+          <div key={entryIdx} className="cv-entry space-y-1">
+            {(entry.title || entry.subtitle || entry.meta) && (
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-[13px] font-bold text-slate-950">
+                  {entry.title}
+                  {entry.subtitle && (
+                    <span className="font-medium text-slate-700">
+                      {entry.title ? ' — ' : ''}
+                      {entry.subtitle}
+                    </span>
+                  )}
+                </p>
+                {entry.meta && <p className="text-[11.5px] italic text-slate-500">{entry.meta}</p>}
+              </div>
+            )}
+            {entry.paragraphText &&
+              (editMode ? (
+                <textarea
+                  rows={2}
+                  value={entry.paragraphText}
+                  onChange={(e) => updateSectionParagraph(secIdx, entryIdx, e.target.value)}
+                  className="w-full rounded border border-emerald-300 p-1.5 text-xs"
+                />
+              ) : (
+                <p className="text-[12.5px] leading-[1.45] text-slate-800">{entry.paragraphText}</p>
+              ))}
+            {entry.bullets.length > 0 && (
+              <ul className="list-disc pl-4 space-y-1">
+                {entry.bullets.map((bullet, bi) => (
+                  <li key={bi} className="text-[12.5px] leading-[1.45] text-slate-800">
+                    {editMode ? (
+                      <textarea
+                        rows={2}
+                        value={bullet}
+                        onChange={(e) => updateSectionBullet(secIdx, entryIdx, bi, e.target.value)}
+                        className="w-full rounded border border-emerald-300 p-1.5 text-xs"
+                      />
+                    ) : (
+                      bullet
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
+  const subtleAdditionCount = result.changesMade.filter(
+    (c) => c.isSubtleAddition || c.tag === 'plausible_addition'
+  ).length;
 
   return (
     <div className="space-y-6 pb-10">
-      {/* Top Bar (no-print) */}
+      {/* Top Action Bar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4">
           <button
@@ -156,7 +292,6 @@ export function CvStudioView({
           </button>
         </div>
 
-        {/* Export Controls */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -172,279 +307,319 @@ export function CvStudioView({
           </button>
           <button
             type="button"
-            onClick={() => void handleCopyPlain()}
+            onClick={() => void handleCopyText()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? 'Copied!' : 'Copy Text'}
+            {copied ? 'Copied!' : isLatexInPlace ? 'Copy .TEX' : 'Copy Text'}
           </button>
+          {(isLatexInPlace || isTextInPlace) && (
+            <button
+              type="button"
+              onClick={handleDownloadRaw}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {isLatexInPlace ? 'Download .TEX' : 'Download .TXT'}
+            </button>
+          )}
           <button
             type="button"
-            onClick={handleDownloadMd}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-          >
-            <Download className="h-3.5 w-3.5" />
-            .MD
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDownloadDocx()}
+            onClick={() => void handleDownloadPrimaryDocx()}
             disabled={downloadingDocx}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 transition"
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              isDocxInPlace
+                ? 'chameleon-gradient text-white shadow-sm hover:brightness-110'
+                : 'border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+            }`}
           >
             <FileDown className="h-3.5 w-3.5" />
-            {downloadingDocx ? 'Building...' : 'Download .DOCX'}
+            {isDocxInPlace
+              ? 'Download Edited Original .DOCX'
+              : downloadingDocx
+                ? 'Building...'
+                : 'Download .DOCX'}
           </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl chameleon-gradient px-4 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-110 transition"
-          >
-            <Printer className="h-3.5 w-3.5 text-emerald-300" />
-            Print / Save PDF
-          </button>
+          {!isLatexInPlace && (
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                isDocxInPlace
+                  ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'chameleon-gradient text-white shadow-sm hover:brightness-110'
+              }`}
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print / Save PDF
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Score & Strategy Banner (no-print) */}
-      <section className="no-print rounded-2xl border border-emerald-200 bg-white p-5 chameleon-paper flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
+      {/* Rating Out of 100 Jump + Original Template Preserved Banner */}
+      <section className="no-print rounded-2xl border border-emerald-200 bg-white p-5 chameleon-paper space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
-              <Sparkles className="h-3.5 w-3.5 text-emerald-700" />
+              {result.tailoringModeUsed === 'plausible_stretch' ? (
+                <Wand2 className="h-3.5 w-3.5 text-amber-700" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-emerald-700" />
+              )}
               {result.tailoringModeUsed === 'evidence_enriched'
                 ? 'Tailored With Your Achievements'
-                : result.tailoringModeUsed === 'light_polish'
-                  ? 'Light Surgical Polish'
-                  : 'Writing & Skill-Highlighting Mode'}
+                : result.tailoringModeUsed === 'plausible_stretch'
+                  ? 'Smart Plausible Additions Applied'
+                  : result.tailoringModeUsed === 'light_polish'
+                    ? 'Light Surgical Polish'
+                    : 'Writing & Skill-Highlighting Mode'}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-code font-semibold text-slate-700">
-              {audit.matchScore}% <ArrowRight className="h-3 w-3 text-emerald-600" />{' '}
-              <span className="text-emerald-700">{result.newMatchScore}%</span>
-              {scoreDelta > 0 && <span className="text-emerald-600">(+{scoreDelta})</span>}
+
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0B221B] px-3.5 py-1 text-xs font-code font-bold text-white">
+              Rating: {audit.matchScore}/100 <ArrowRight className="h-3 w-3 text-emerald-300" />{' '}
+              <span className="text-emerald-300">{result.newMatchScore}/100</span>
+              {scoreDelta > 0 && <span className="text-lime-300">(+{scoreDelta})</span>}
             </span>
           </div>
-          <p className="text-sm text-slate-700 leading-relaxed">{result.executiveNote}</p>
+
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-900">
+            <LayoutTemplate className="h-3.5 w-3.5 text-emerald-700" />
+            {isDocxInPlace
+              ? `Original .DOCX Patched In-Place (${patchedCount} edits)`
+              : isLatexInPlace
+                ? 'Original .TEX Template Preserved'
+                : isTextInPlace
+                  ? 'Original Structure Preserved'
+                  : 'Original PDF Layout Preserved'}
+          </span>
         </div>
 
-        {/* Template Switcher */}
-        <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 shrink-0 self-start lg:self-center">
-          {TEMPLATES.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTemplate(t.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                template === t.id
-                  ? 'bg-white text-slate-950 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <p className="text-sm text-slate-700 leading-relaxed">{result.executiveNote}</p>
+        <p className="text-xs text-slate-500">{result.templatePreservationNote}</p>
       </section>
 
-      {/* Main Split: Printable CV Sheet (left 7 cols) + Diff & Strategy Sidebar (right 5 cols) */}
+      {/* Main Split: Preserved CV Output (7 cols) + Diff & Transparency Sidebar (5 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Printable ATS CV Sheet */}
         <div className="xl:col-span-7">
-          <article
-            id="printable-cv"
-            className={`rounded-2xl border border-slate-200 bg-white p-7 sm:p-10 chameleon-paper space-y-5 ${templateClasses.wrapper}`}
-          >
-            {/* Header */}
-            <header className={templateClasses.headerAlign}>
+          {isDocxInPlace ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-7 sm:p-9 chameleon-paper space-y-5">
+              <div className="no-print flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <p className="text-sm font-bold text-slate-900">
+                    Your Original Word File ({cvAttachment?.name}) — Updated In-Place
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Fonts, tables, columns, margins, and colors are preserved 100% inside the downloaded .DOCX.
+                  </p>
+                </div>
+              </div>
+
               {editMode ? (
-                <div className="space-y-2 text-left">
-                  <input
-                    value={cv.fullName}
-                    onChange={(e) => onUpdateCv({ ...cv, fullName: e.target.value })}
-                    className="w-full rounded-lg border border-emerald-300 px-2.5 py-1 text-xl font-bold"
-                  />
-                  <input
-                    value={cv.headline}
-                    onChange={(e) => onUpdateCv({ ...cv, headline: e.target.value })}
-                    className="w-full rounded-lg border border-emerald-300 px-2.5 py-1 text-xs font-semibold"
-                  />
-                  <input
-                    value={cv.contactLine}
-                    onChange={(e) => onUpdateCv({ ...cv, contactLine: e.target.value })}
-                    className="w-full rounded-lg border border-emerald-300 px-2.5 py-1 text-xs text-slate-600"
-                  />
-                </div>
-              ) : (
-                <>
-                  <h1 className={templateClasses.name}>{cv.fullName}</h1>
-                  {cv.headline && <p className={templateClasses.headline}>{cv.headline}</p>}
-                  {cv.contactLine && (
-                    <p className="text-[11.5px] text-slate-600 mt-1">{cv.contactLine}</p>
-                  )}
-                </>
-              )}
-            </header>
-
-            {/* Summary */}
-            {cv.summary && (
-              <section className="cv-entry">
-                <h2 className={templateClasses.sectionTitle}>Professional Summary</h2>
-                {editMode ? (
-                  <textarea
-                    rows={3}
-                    value={cv.summary}
-                    onChange={(e) => onUpdateCv({ ...cv, summary: e.target.value })}
-                    className="w-full rounded-lg border border-emerald-300 p-2 text-xs leading-relaxed"
-                  />
-                ) : (
-                  <p className={templateClasses.bodyText}>{cv.summary}</p>
-                )}
-              </section>
-            )}
-
-            {/* Skills */}
-            {cv.skillGroups.length > 0 && (
-              <section className="cv-entry">
-                <h2 className={templateClasses.sectionTitle}>Core Skills</h2>
-                <div className="space-y-1">
-                  {cv.skillGroups.map((group, idx) => (
-                    <p key={idx} className={templateClasses.bodyText}>
-                      <span className="font-semibold text-slate-950">{group.category}:</span>{' '}
-                      {group.skills.join(', ')}
-                    </p>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Experience */}
-            {cv.experience.length > 0 && (
-              <section>
-                <h2 className={templateClasses.sectionTitle}>Experience</h2>
-                <div className="space-y-3.5">
-                  {cv.experience.map((exp, idx) => (
-                    <div key={idx} className="cv-entry space-y-1">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="text-[13px] font-bold text-slate-950">
-                          {exp.role}{' '}
-                          <span className="font-medium text-slate-700">— {exp.company}</span>
-                        </p>
-                        <p className="text-[11.5px] italic text-slate-500">
-                          {[exp.location, exp.dates].filter(Boolean).join(' | ')}
-                        </p>
-                      </div>
-                      <ul className="list-disc pl-4 space-y-1">
-                        {exp.bullets.map((bullet, bi) => (
-                          <li key={bi} className={templateClasses.bodyText}>
-                            {editMode ? (
-                              <textarea
-                                rows={2}
-                                value={bullet}
-                                onChange={(e) => updateExperienceBullet(idx, bi, e.target.value)}
-                                className="w-full rounded border border-emerald-300 p-1.5 text-xs"
-                              />
-                            ) : (
-                              bullet
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Projects */}
-            {cv.projects.length > 0 && (
-              <section>
-                <h2 className={templateClasses.sectionTitle}>Selected Projects</h2>
                 <div className="space-y-3">
-                  {cv.projects.map((proj, idx) => (
-                    <div key={idx} className="cv-entry space-y-1">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="text-[13px] font-bold text-slate-950">
-                          {proj.name}
-                          {proj.subtitle && (
-                            <span className="font-medium text-slate-700"> — {proj.subtitle}</span>
-                          )}
-                        </p>
-                        {proj.dates && (
-                          <p className="text-[11.5px] italic text-slate-500">{proj.dates}</p>
-                        )}
-                      </div>
-                      <ul className="list-disc pl-4 space-y-1">
-                        {proj.bullets.map((bullet, bi) => (
-                          <li key={bi} className={templateClasses.bodyText}>
-                            {editMode ? (
-                              <textarea
-                                rows={2}
-                                value={bullet}
-                                onChange={(e) => updateProjectBullet(idx, bi, e.target.value)}
-                                className="w-full rounded border border-emerald-300 p-1.5 text-xs"
-                              />
-                            ) : (
-                              bullet
-                            )}
-                          </li>
-                        ))}
-                      </ul>
+                  <p className="text-xs font-semibold text-emerald-800">
+                    Edit any patched paragraph below — your downloaded .DOCX updates automatically:
+                  </p>
+                  {result.docxReplacements.map((rep, idx) => (
+                    <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                      <p className="text-[11px] font-code text-slate-400">
+                        Paragraph #{rep.paragraphIndex} • Original: {rep.originalText}
+                      </p>
+                      <textarea
+                        rows={2}
+                        value={rep.newText}
+                        onChange={(e) => updateDocxReplacement(idx, e.target.value)}
+                        className="w-full rounded-lg border border-emerald-300 bg-white p-2 text-xs text-slate-900"
+                      />
                     </div>
                   ))}
                 </div>
-              </section>
-            )}
+              ) : patchedDocxHtml ? (
+                <div
+                  id="printable-cv"
+                  className="prose prose-sm max-w-none text-slate-800 [&_h1]:text-xl [&_h2]:text-base [&_p]:my-1.5 [&_ul]:my-1.5 [&_li]:my-0.5"
+                  dangerouslySetInnerHTML={{ __html: patchedDocxHtml }}
+                />
+              ) : (
+                <p className="text-xs text-slate-500">Preparing patched .DOCX preview...</p>
+              )}
+            </div>
+          ) : isLatexInPlace || (isTextInPlace && result.preservedRawText.trim()) ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 chameleon-paper space-y-3">
+              <div className="no-print flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <p className="text-sm font-bold text-slate-900">
+                  {isLatexInPlace
+                    ? `Original LaTeX Template (${cvAttachment?.name ?? 'resume.tex'}) — Content Updated`
+                    : 'Your Original CV Structure — Content Updated'}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  {editMode ? 'Editing directly' : 'Exact original format preserved'}
+                </span>
+              </div>
+              {editMode ? (
+                <textarea
+                  rows={28}
+                  value={result.preservedRawText}
+                  onChange={(e) => onUpdateResult({ ...result, preservedRawText: e.target.value })}
+                  className="w-full rounded-xl border border-emerald-300 bg-slate-50/40 p-4 font-code text-xs leading-relaxed text-slate-900 focus:outline-none"
+                />
+              ) : (
+                <pre
+                  id="printable-cv"
+                  className={`whitespace-pre-wrap break-words text-[12.5px] leading-[1.55] text-slate-800 ${
+                    isLatexInPlace ? 'font-code text-xs bg-slate-50 rounded-xl p-4' : 'font-sans'
+                  }`}
+                >
+                  {result.preservedRawText}
+                </pre>
+              )}
+            </div>
+          ) : (
+            /* PDF Faithful Visual Replica matching detected template */
+            <article
+              id="printable-cv"
+              className={`rounded-2xl border border-slate-200 bg-white p-7 sm:p-10 chameleon-paper space-y-5 ${fontClass}`}
+            >
+              <header
+                className={`pb-3.5 ${
+                  tpl.headerStyle === 'centered'
+                    ? 'text-center border-b border-slate-300'
+                    : tpl.headerStyle === 'colored_banner'
+                      ? 'rounded-xl p-5 text-white'
+                      : 'text-left border-b border-slate-300'
+                }`}
+                style={
+                  tpl.headerStyle === 'colored_banner'
+                    ? { backgroundColor: primaryColor }
+                    : { borderBottomColor: accentColor }
+                }
+              >
+                {editMode ? (
+                  <div className="space-y-2 text-left text-slate-900">
+                    <input
+                      value={result.headerBlock.fullName}
+                      onChange={(e) =>
+                        onUpdateResult({
+                          ...result,
+                          headerBlock: { ...result.headerBlock, fullName: e.target.value },
+                        })
+                      }
+                      className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xl font-bold"
+                    />
+                    <input
+                      value={result.headerBlock.headline}
+                      onChange={(e) =>
+                        onUpdateResult({
+                          ...result,
+                          headerBlock: { ...result.headerBlock, headline: e.target.value },
+                        })
+                      }
+                      className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold"
+                    />
+                    <input
+                      value={result.headerBlock.contactLine}
+                      onChange={(e) =>
+                        onUpdateResult({
+                          ...result,
+                          headerBlock: { ...result.headerBlock, contactLine: e.target.value },
+                        })
+                      }
+                      className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <h1
+                      className="text-2xl font-bold tracking-tight"
+                      style={{
+                        color: tpl.headerStyle === 'colored_banner' ? '#FFFFFF' : primaryColor,
+                      }}
+                    >
+                      {result.headerBlock.fullName}
+                    </h1>
+                    {result.headerBlock.headline && (
+                      <p
+                        className="text-xs font-semibold mt-0.5"
+                        style={{
+                          color: tpl.headerStyle === 'colored_banner' ? '#E2E8F0' : accentColor,
+                        }}
+                      >
+                        {result.headerBlock.headline}
+                      </p>
+                    )}
+                    {result.headerBlock.contactLine && (
+                      <p
+                        className="text-[11.5px] mt-1"
+                        style={{
+                          color: tpl.headerStyle === 'colored_banner' ? '#CBD5E1' : '#475569',
+                        }}
+                      >
+                        {result.headerBlock.contactLine}
+                      </p>
+                    )}
+                  </>
+                )}
+              </header>
 
-            {/* Education */}
-            {cv.education.length > 0 && (
-              <section className="cv-entry">
-                <h2 className={templateClasses.sectionTitle}>Education</h2>
-                <div className="space-y-2">
-                  {cv.education.map((edu, idx) => (
-                    <div key={idx} className="space-y-0.5">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="text-[13px] font-bold text-slate-950">
-                          {edu.degree}{' '}
-                          <span className="font-medium text-slate-700">— {edu.institution}</span>
-                        </p>
-                        <p className="text-[11.5px] italic text-slate-500">
-                          {[edu.location, edu.dates].filter(Boolean).join(' | ')}
-                        </p>
-                      </div>
-                      {edu.details.length > 0 && (
-                        <ul className="list-disc pl-4 space-y-0.5">
-                          {edu.details.map((d, di) => (
-                            <li key={di} className={templateClasses.bodyText}>
-                              {d}
-                            </li>
-                          ))}
-                        </ul>
+              {isTwoCol ? (
+                <div
+                  className={`grid grid-cols-1 md:grid-cols-12 gap-6 ${
+                    tpl.layout === 'two_column_right' ? '' : ''
+                  }`}
+                >
+                  {tpl.layout === 'two_column_left' && (
+                    <div className="md:col-span-4 space-y-5 md:border-r md:border-slate-200 md:pr-4">
+                      {sidebarSections.map((sec) =>
+                        renderSectionBlock(sec, result.sections.indexOf(sec))
                       )}
                     </div>
-                  ))}
+                  )}
+                  <div className="md:col-span-8 space-y-5">
+                    {mainSections.map((sec) =>
+                      renderSectionBlock(sec, result.sections.indexOf(sec))
+                    )}
+                  </div>
+                  {tpl.layout === 'two_column_right' && (
+                    <div className="md:col-span-4 space-y-5 md:border-l md:border-slate-200 md:pl-4">
+                      {sidebarSections.map((sec) =>
+                        renderSectionBlock(sec, result.sections.indexOf(sec))
+                      )}
+                    </div>
+                  )}
                 </div>
-              </section>
-            )}
-
-            {/* Certifications */}
-            {cv.certifications.length > 0 && (
-              <section className="cv-entry">
-                <h2 className={templateClasses.sectionTitle}>Certifications &amp; Awards</h2>
-                <ul className="list-disc pl-4 space-y-0.5">
-                  {cv.certifications.map((cert, idx) => (
-                    <li key={idx} className={templateClasses.bodyText}>
-                      {cert}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </article>
+              ) : (
+                <div className="space-y-5">
+                  {result.sections.map((sec, idx) => renderSectionBlock(sec, idx))}
+                </div>
+              )}
+            </article>
+          )}
         </div>
 
-        {/* Right Column: Changes, Highlighted Skills, Honesty Report, Interview Tips (no-print) */}
+        {/* Right Column: Changes, Highlighted Skills, Transparency Report, Interview Tips */}
         <aside className="no-print xl:col-span-5 space-y-5">
-          {/* Skills Made to Shine */}
+          {/* Updated Sub-scores Breakdown */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Updated Fit Breakdown ({result.newMatchScore}/100)
+            </h3>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              {[
+                { label: 'Skills Match', prev: audit.subScores.skillsMatch, next: result.newSubScores.skillsMatch },
+                { label: 'Experience', prev: audit.subScores.experienceRelevance, next: result.newSubScores.experienceRelevance },
+                { label: 'ATS & Impact', prev: audit.subScores.atsAndImpact, next: result.newSubScores.atsAndImpact },
+                { label: 'Role Benchmark', prev: audit.subScores.roleBenchmarkFit, next: result.newSubScores.roleBenchmarkFit },
+              ].map((m) => (
+                <div key={m.label} className="rounded-xl bg-slate-50 border border-slate-200/70 p-2.5">
+                  <p className="text-[11px] text-slate-500">{m.label}</p>
+                  <p className="font-code font-bold text-slate-900 mt-0.5">
+                    {m.prev} → <span className="text-emerald-700">{m.next}/100</span>
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {result.skillsHighlighted.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Skills Elevated to Shine</h3>
@@ -461,25 +636,45 @@ export function CvStudioView({
             </div>
           )}
 
-          {/* Honesty Verification */}
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 space-y-2">
-            <h3 className="text-sm font-bold text-emerald-950 flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-emerald-700" />
-              Truthfulness &amp; Honesty Check
+          {/* Transparency & Guardrails Report */}
+          <div
+            className={`rounded-2xl border p-5 space-y-2 ${
+              subtleAdditionCount > 0
+                ? 'border-amber-200 bg-amber-50/50'
+                : 'border-emerald-200 bg-emerald-50/50'
+            }`}
+          >
+            <h3
+              className={`text-sm font-bold flex items-center gap-2 ${
+                subtleAdditionCount > 0 ? 'text-amber-950' : 'text-emerald-950'
+              }`}
+            >
+              <ShieldCheck
+                className={`h-4 w-4 ${
+                  subtleAdditionCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                }`}
+              />
+              {subtleAdditionCount > 0
+                ? `Review Note (${subtleAdditionCount} Light Addition${subtleAdditionCount === 1 ? '' : 's'})`
+                : 'Truthfulness Check'}
             </h3>
-            <p className="text-xs text-emerald-950/85 leading-relaxed">{result.honestyReport}</p>
+            <p className="text-xs text-slate-800/90 leading-relaxed">{result.transparencyReport}</p>
           </div>
 
           {/* Itemized Diff Changelog */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-3.5">
             <h3 className="text-sm font-bold text-slate-900">
-              What Changed &amp; Why ({result.changesMade.length})
+              Exact Info Edits ({result.changesMade.length})
             </h3>
-            <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
+            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
               {result.changesMade.map((chg, idx) => (
                 <div
                   key={idx}
-                  className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2"
+                  className={`rounded-xl border p-3.5 space-y-2 ${
+                    chg.isSubtleAddition || chg.tag === 'plausible_addition'
+                      ? 'border-amber-300/80 bg-amber-50/40'
+                      : 'border-slate-200/80 bg-slate-50/70'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-800">{chg.section}</span>
@@ -505,12 +700,11 @@ export function CvStudioView({
             </div>
           </div>
 
-          {/* Interview Prep Tips */}
           {result.interviewPrepTips.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-2.5">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Lightbulb className="h-4 w-4 text-amber-500" />
-                Interview Prep Tips
+                Interview Talking Points
               </h3>
               <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
                 {result.interviewPrepTips.map((tip, idx) => (
@@ -523,7 +717,6 @@ export function CvStudioView({
             </div>
           )}
 
-          {/* Sources quick links */}
           {sources.length > 0 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-2.5">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">

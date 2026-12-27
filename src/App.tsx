@@ -13,7 +13,6 @@ import type {
   FitAuditResult,
   GeminiModelId,
   SavedTailorSession,
-  TailoredCvData,
   TailorMode,
   TailorResult,
   UploadedAttachment,
@@ -34,7 +33,7 @@ type Stage = 'input' | 'researching' | 'audit' | 'tailoring' | 'result';
 
 const STORAGE_KEY_API = 'chameleon_gemini_api_key';
 const STORAGE_KEY_MODEL = 'chameleon_gemini_model';
-const STORAGE_KEY_SESSIONS = 'chameleon_saved_sessions_v1';
+const STORAGE_KEY_SESSIONS = 'chameleon_saved_sessions_v2';
 
 function loadSessions(): SavedTailorSession[] {
   try {
@@ -150,7 +149,7 @@ export default function App() {
       setSearchQueries(research.searchQueries);
 
       setStatusMessage(
-        'Auditing your CV honestly against the job offer and live Reddit/web benchmarks...'
+        'Rating your CV out of 100 and locking your original template layout...'
       );
       const fitAudit = await auditCvFit({
         apiKey,
@@ -178,10 +177,12 @@ export default function App() {
     setStage('tailoring');
     setStatusMessage(
       mode === 'evidence_enriched'
-        ? 'Weaving your verified achievements & evidence into an ATS-ready CV...'
-        : mode === 'light_polish'
-          ? 'Applying subtle surgical refinements while preserving your strong CV...'
-          : 'Reframing wording & elevating your matching skills with Honesty Lock active...'
+        ? 'Weaving your verified achievements inside your original CV template...'
+        : mode === 'plausible_stretch'
+          ? 'Adding subtle, plausible skill & workflow touches while keeping your original template intact...'
+          : mode === 'light_polish'
+            ? 'Applying light surgical refinements inside your original CV template...'
+            : 'Reframing wording & elevating your matching skills inside your original template...'
     );
 
     try {
@@ -205,10 +206,6 @@ export default function App() {
       setErrorMsg(formatGeminiError(err));
       setStage('audit');
     }
-  };
-
-  const handleUpdateCv = (nextCv: TailoredCvData) => {
-    setTailorResult((prev) => (prev ? { ...prev, cv: nextCv } : prev));
   };
 
   const handleLoadSession = (s: SavedTailorSession) => {
@@ -255,7 +252,7 @@ export default function App() {
             aria-label="Workflow steps"
             className="hidden md:flex items-center gap-2 text-xs font-medium"
           >
-            {['1. CV & Offer', '2. Reddit Research', '3. Fit & Proof', '4. Tailored CV'].map(
+            {['1. CV & Offer', '2. Reddit Research', '3. Rating (/100)', '4. Tailored CV'].map(
               (label, idx) => {
                 const active = idx === currentStepIndex;
                 const done = idx < currentStepIndex;
@@ -363,8 +360,8 @@ export default function App() {
             <div className="space-y-2">
               <h2 className="font-editorial text-3xl text-[#0B221B]">
                 {stage === 'researching'
-                  ? 'Researching Reddit & Auditing Fit...'
-                  : 'Tailoring Your Chameleon CV...'}
+                  ? 'Researching Reddit & Rating Your CV...'
+                  : 'Editing Info Inside Your Original Template...'}
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">{statusMessage}</p>
             </div>
@@ -395,8 +392,9 @@ export default function App() {
           <CvStudioView
             audit={audit}
             sources={sources}
+            cvAttachment={cvAttachment}
             result={tailorResult}
-            onUpdateCv={handleUpdateCv}
+            onUpdateResult={setTailorResult}
             onBackToAudit={() => setStage('audit')}
             onStartNew={() => {
               setAudit(null);
@@ -409,11 +407,10 @@ export default function App() {
 
       {/* Footer */}
       <footer className="no-print border-t border-slate-200/80 py-5 text-center text-xs text-slate-500">
-        Chameleon — Client-side CV tailoring powered by your own Gemini API key. Your CV and API key
-        never touch a backend server.
+        Chameleon — Client-side CV tailoring powered by your own Gemini API key. Your original CV
+        template stays yours; your key never touches a backend server.
       </footer>
 
-      {/* Modals & Drawers */}
       <ApiKeyModal
         isOpen={apiModalOpen}
         onClose={() => setApiModalOpen(false)}
