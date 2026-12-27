@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const PRIMARY_MODEL = 'gemini-helium';
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
@@ -93,6 +93,7 @@ async function createInteractionWithResilience(
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const interaction = await ai.interactions.create({
+          generation_config: { thinking_level: 'low' },
           ...params,
           model,
         } as Parameters<typeof ai.interactions.create>[0]);
