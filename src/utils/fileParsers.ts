@@ -1,6 +1,7 @@
 import mammoth from 'mammoth';
 import type { UploadedAttachment } from '../types';
 import { extractDocxParagraphs } from './docxTemplatePatcher';
+import { extractPdfVisuals } from './pdfVisualExtractor';
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -25,6 +26,7 @@ export async function parseUploadedFile(file: File): Promise<UploadedAttachment>
 
   if (file.type === 'application/pdf' || ext === 'pdf') {
     const buffer = await file.arrayBuffer();
+    const visuals = await extractPdfVisuals(buffer);
     return {
       id,
       name: file.name,
@@ -32,6 +34,9 @@ export async function parseUploadedFile(file: File): Promise<UploadedAttachment>
       sizeBytes: file.size,
       kind: 'pdf',
       base64: arrayBufferToBase64(buffer),
+      profilePhotoDataUrl: visuals.profilePhotoDataUrl,
+      headerLogoDataUrl: visuals.headerLogoDataUrl,
+      isEuropassPdf: visuals.isEuropassPdf,
     };
   }
 

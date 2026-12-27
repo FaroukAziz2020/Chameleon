@@ -53,7 +53,9 @@ export function InputStudio({
     }
   };
 
-  const canAnalyze = cvAttachment !== null && jobOffer.trim().length > 30;
+  const trimmedOffer = jobOffer.trim();
+  const isUrlOffer = /^https?:\/\/\S+/i.test(trimmedOffer);
+  const canAnalyze = cvAttachment !== null && (isUrlOffer || trimmedOffer.length > 25);
 
   return (
     <div className="space-y-8">
@@ -199,7 +201,7 @@ export function InputStudio({
               </div>
               <div>
                 <h2 className="text-base font-bold text-slate-900">2. Target Job Offer</h2>
-                <p className="text-xs text-slate-500">Paste the full job description &amp; requirements</p>
+                <p className="text-xs text-slate-500">Paste the job description or a job offer link (URL)</p>
               </div>
             </div>
             {(jobOffer || roleHint || companyHint) && (
@@ -254,7 +256,7 @@ export function InputStudio({
               id="job-offer-textarea"
               value={jobOffer}
               onChange={(e) => setJobOffer(e.target.value)}
-              placeholder="Paste the complete job posting here — including qualifications, tech stack, and nice-to-haves..."
+              placeholder="Paste the job posting text OR paste the job link (https://...) directly..."
               rows={11}
               className="w-full flex-1 rounded-2xl border border-slate-200 bg-slate-50/50 p-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-violet-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-500/15 resize-y"
             />

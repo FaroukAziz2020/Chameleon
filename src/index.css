@@ -85,19 +85,28 @@
   animation: pulse-soft 2.2s ease-in-out infinite;
 }
 
-/* Clean, ATS-perfect PDF export when printing */
+/* Clean, ATS-perfect PDF export with ZERO browser URL/title/date/page-number headers or footers */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 0.45in 0.5in;
+    margin: 0;
   }
 
+  html,
   body {
+    margin: 0 !important;
+    padding: 0 !important;
     background: #ffffff !important;
     background-image: none !important;
     color: #111827 !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
   .no-print {
@@ -107,11 +116,43 @@
   #printable-cv {
     box-shadow: none !important;
     border: none !important;
-    padding: 0 !important;
+    border-radius: 0 !important;
     margin: 0 !important;
+    padding: 0 !important;
     max-width: none !important;
     width: 100% !important;
-    border-radius: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-page-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .print-page-header-spacer {
+    height: 10mm;
+  }
+
+  .print-page-footer-spacer {
+    height: 10mm;
+  }
+
+  .print-page-body {
+    padding: 0 12mm !important;
+  }
+
+  .print-page-body.europass-body {
+    padding: 0 !important;
+  }
+
+  .europass-print-pad {
+    padding-left: 12mm !important;
+    padding-right: 12mm !important;
+  }
+
+  .cv-section-heading {
+    break-after: avoid;
+    page-break-after: avoid;
   }
 
   .cv-entry {

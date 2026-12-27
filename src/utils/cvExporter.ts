@@ -33,6 +33,15 @@ export function sectionsToPlainText(result: TailorResult): string {
         lines.push(`- ${b}`);
       }
     }
+    if (sec.table && sec.table.rows.length > 0) {
+      if (sec.table.headers.length > 0) {
+        lines.push(sec.table.headers.join(' | '));
+      }
+      for (const row of sec.table.rows) {
+        lines.push(row.join(' | '));
+      }
+      if (sec.table.footnote) lines.push(sec.table.footnote);
+    }
     lines.push('');
   }
   return lines.join('\n').trim();
@@ -223,6 +232,56 @@ export async function downloadReplicaDocx(
                 size: 20,
                 font,
                 color: '1F2937',
+              }),
+            ],
+          })
+        );
+      }
+    }
+
+    if (sec.table && sec.table.rows.length > 0) {
+      if (sec.table.headers.length > 0) {
+        children.push(
+          new Paragraph({
+            spacing: { before: 40, after: 25 },
+            children: [
+              new TextRun({
+                text: sec.table.headers.join('  |  '),
+                bold: true,
+                size: 18,
+                font,
+                color: primaryHex,
+              }),
+            ],
+          })
+        );
+      }
+      for (const row of sec.table.rows) {
+        children.push(
+          new Paragraph({
+            spacing: { before: 20, after: 20 },
+            children: [
+              new TextRun({
+                text: row.join('  |  '),
+                size: 18,
+                font,
+                color: '1F2937',
+              }),
+            ],
+          })
+        );
+      }
+      if (sec.table.footnote) {
+        children.push(
+          new Paragraph({
+            spacing: { before: 20, after: 40 },
+            children: [
+              new TextRun({
+                text: sec.table.footnote,
+                italics: true,
+                size: 17,
+                font,
+                color: '4B5563',
               }),
             ],
           })

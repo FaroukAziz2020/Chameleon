@@ -15,7 +15,6 @@ import {
   FilePlus2,
   Globe,
   LayoutTemplate,
-  Lightbulb,
   PenLine,
   Printer,
   ShieldCheck,
@@ -77,6 +76,48 @@ const TAG_LABELS: Record<string, string> = {
 function safeHex(val: string | undefined, fallback: string): string {
   const cleaned = (val ?? '').trim();
   return /^#[0-9a-fA-F]{6}$/.test(cleaned) ? cleaned : fallback;
+}
+
+function isLightHex(hex: string): boolean {
+  const c = hex.replace('#', '');
+  if (c.length !== 6) return true;
+  const r = parseInt(c.slice(0, 2), 16);
+  const g = parseInt(c.slice(2, 4), 16);
+  const b = parseInt(c.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 155;
+}
+
+function renderFormattedMetaLine(line: string, linkColor: string) {
+  const parts = line
+    .split(/\s*\|\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  return parts.map((part, idx) => {
+    const colonIdx = part.indexOf(':');
+    const hasLabel =
+      colonIdx > 0 &&
+      colonIdx <= 28 &&
+      !part.slice(0, colonIdx).toLowerCase().startsWith('http');
+
+    const label = hasLabel ? part.slice(0, colonIdx + 1) : '';
+    const value = hasLabel ? part.slice(colonIdx + 1).trim() : part;
+    const isUrl = /^(https?:\/\/|www\.)/i.test(value);
+
+    return (
+      <span key={idx} className="inline">
+        {idx > 0 && <span className="mx-1.5 text-slate-400">|</span>}
+        {label && <strong className="font-semibold">{label} </strong>}
+        {isUrl ? (
+          <span className="underline decoration-1 underline-offset-2" style={{ color: linkColor }}>
+            {value}
+          </span>
+        ) : (
+          <span>{value}</span>
+        )}
+      </span>
+    );
+  });
 }
 
 function ChameleonScoreRing({ score, label }: { score: number; label: string }) {
@@ -151,8 +192,32 @@ export function CvStudioView({
   const evidenceInputRef = useRef<HTMLInputElement>(null);
 
   const tpl = audit.detectedTemplate;
-  const primaryColor = safeHex(tpl.primaryColorHex, '#111827');
-  const accentColor = safeHex(tpl.accentColorHex, '#0F766E');
+  const isEuropass =
+    Boolean(cvAttachment?.isEuropassPdf) ||
+    tpl.templateArchetype === 'europass' ||
+    tpl.headerStyle === 'europass_soft_band';
+
+  const primaryColor = safeHex(tpl.primaryColorHex, isEuropass ? '#4E2A64' : '#111827');
+  const accentColor = safeHex(tpl.accentColorHex, isEuropass ? '#6E3C8B' : '#0F766E');
+  const headerBgColor = safeHex(
+    tpl.headerBgHex,
+    isEuropass ? '#F5F2F7' : tpl.headerStyle === 'colored_banner' ? primaryColor : '#FFFFFF'
+  );
+  const headerIsLight = isLightHex(headerBgColor);
+  const headerTextColor = safeHex(
+    tpl.headerTextHex,
+    headerIsLight ? '#1F2937' : '#FFFFFF'
+  );
+  const showDotMarker = isEuropass || tpl.sectionMarker === 'dot';
+  const showLeftBarMarker = !showDotMarker && tpl.sectionMarker === 'left_bar';
+  const profilePhotoUrl = cvAttachment?.profilePhotoDataUrl;
+  const headerLogoUrl = isEuropass ? cvAttachment?.headerLogoDataUrl : undefined;
+  const photoShapeClass =
+    tpl.photoShape === 'square'
+      ? 'rounded-sm'
+      : tpl.photoShape === 'rounded'
+        ? 'rounded-xl'
+        : 'rounded-full';
 
   const currentScore = result?.newMatchScore ?? audit.matchScore;
   const currentSubScores = result?.newSubScores ?? audit.subScores;
@@ -304,38 +369,73 @@ export function CvStudioView({
 
   const renderSectionBlock = (sec: TailorResult['sections'][number], secIdx: number) => (
     <section key={`${sec.heading}-${secIdx}`} className="space-y-2">
-      <h2
-        className="text-[11.5px] font-bold uppercase tracking-[0.1em] pb-1"
-        style={{
-          color: primaryColor,
-          borderBottom:
-            tpl.dividerStyle === 'uppercase_clean'
-              ? 'none'
-              : tpl.dividerStyle === 'thick_accent'
-                ? `2px solid ${accentColor}`
-                : `1px solid ${primaryColor}`,
-          backgroundColor: tpl.dividerStyle === 'shaded_bar' ? '#F1F5F9' : 'transparent',
-          paddingLeft: tpl.dividerStyle === 'shaded_bar' ? '6px' : undefined,
-        }}
-      >
-        {sec.heading}
-      </h2>
-      <div className="space-y-3">
+      <div className="cv-section-heading flex items-center gap-2">
+        {showDotMarker && (
+          <span
+            className="h-2.5 w-2.5 rounded-full shrink-0"
+            style={{ backgroundColor: accentColor }}
+          />
+        )}
+        <h2
+          className="flex-1 text-[11.5px] font-bold uppercase tracking-[0.08em] pb-1"
+          style={{
+            color: isEuropass ? '#1F2937' : primaryColor,
+            borderLeft: showLeftBarMarker ? `3px solid ${accentColor}` : undefined,
+            paddingLeft: showLeftBarMarker
+              ? '8px'
+              : tpl.dividerStyle === 'shaded_bar'
+                ? '6px'
+                : undefined,
+            borderBottom:
+              tpl.dividerStyle === 'uppercase_clean'
+                ? 'none'
+                : tpl.dividerStyle === 'thick_accent'
+                  ? `2px solid ${accentColor}`
+                  : isEuropass
+                    ? '1px solid #94A3B8'
+                    : `1px solid ${primaryColor}`,
+            backgroundColor: tpl.dividerStyle === 'shaded_bar' ? '#F1F5F9' : 'transparent',
+          }}
+        >
+          {sec.heading}
+        </h2>
+      </div>
+
+      <div className={`space-y-3 ${showDotMarker ? 'pl-4' : ''}`}>
         {sec.entries.map((entry, entryIdx) => (
           <div key={entryIdx} className="cv-entry space-y-1">
-            {(entry.title || entry.subtitle || entry.meta) && (
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="text-[13px] font-bold text-slate-950">
-                  {entry.title}
-                  {entry.subtitle && (
-                    <span className="font-medium text-slate-700">
-                      {entry.title ? ' — ' : ''}
-                      {entry.subtitle}
-                    </span>
-                  )}
-                </p>
-                {entry.meta && <p className="text-[11.5px] italic text-slate-500">{entry.meta}</p>}
-              </div>
+            {isEuropass ? (
+              <>
+                {entry.meta && (
+                  <p className="text-[11px] font-medium text-slate-500">{entry.meta}</p>
+                )}
+                {(entry.title || entry.subtitle) && (
+                  <p className="text-[12.5px] font-bold text-slate-950 leading-snug">
+                    {entry.title}
+                    {entry.subtitle && (
+                      <span className="font-normal text-slate-700">
+                        {entry.title ? ' ' : ''}
+                        {entry.subtitle}
+                      </span>
+                    )}
+                  </p>
+                )}
+              </>
+            ) : (
+              (entry.title || entry.subtitle || entry.meta) && (
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-[13px] font-bold text-slate-950">
+                    {entry.title}
+                    {entry.subtitle && (
+                      <span className="font-medium text-slate-700">
+                        {entry.title ? ' — ' : ''}
+                        {entry.subtitle}
+                      </span>
+                    )}
+                  </p>
+                  {entry.meta && <p className="text-[11.5px] italic text-slate-500">{entry.meta}</p>}
+                </div>
+              )
             )}
             {entry.paragraphText &&
               (editMode ? (
@@ -346,12 +446,16 @@ export function CvStudioView({
                   className="w-full rounded border border-cyan-300 p-1.5 text-xs"
                 />
               ) : (
-                <p className="text-[12.5px] leading-[1.45] text-slate-800">{entry.paragraphText}</p>
+                <p className="text-[12px] leading-[1.48] text-slate-800">
+                  {isEuropass && entry.paragraphText.includes('|') && entry.paragraphText.includes(':')
+                    ? renderFormattedMetaLine(entry.paragraphText, accentColor)
+                    : entry.paragraphText}
+                </p>
               ))}
             {entry.bullets.length > 0 && (
               <ul className="list-disc pl-4 space-y-1">
                 {entry.bullets.map((bullet, bi) => (
-                  <li key={bi} className="text-[12.5px] leading-[1.45] text-slate-800">
+                  <li key={bi} className="text-[12px] leading-[1.46] text-slate-800">
                     {editMode ? (
                       <textarea
                         rows={2}
@@ -368,6 +472,51 @@ export function CvStudioView({
             )}
           </div>
         ))}
+
+        {/* Structured Table (e.g., Europass CEFR Language Skills grid) */}
+        {sec.table && sec.table.rows.length > 0 && (
+          <div className="cv-entry pt-1 space-y-1.5">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[11px] text-slate-800">
+                {sec.table.headers.length > 0 && (
+                  <thead>
+                    <tr className="border-b border-t border-slate-400 bg-slate-50/70">
+                      {sec.table.headers.map((h, hi) => (
+                        <th
+                          key={hi}
+                          className={`py-1.5 px-2 font-semibold text-slate-700 ${
+                            hi === 0 ? 'text-left' : 'text-center'
+                          }`}
+                        >
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                )}
+                <tbody>
+                  {sec.table.rows.map((row, ri) => (
+                    <tr key={ri} className="border-b border-slate-200">
+                      {row.map((cell, ci) => (
+                        <td
+                          key={ci}
+                          className={`py-1.5 px-2 ${
+                            ci === 0 ? 'font-bold text-slate-900 text-left uppercase' : 'text-center'
+                          }`}
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {sec.table.footnote && (
+              <p className="text-[10.5px] italic text-slate-500">{sec.table.footnote}</p>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -864,116 +1013,292 @@ export function CvStudioView({
             ) : (
               <article
                 id="printable-cv"
-                className={`rounded-3xl border border-slate-200 bg-white p-7 sm:p-10 chameleon-paper space-y-5 ${fontClass}`}
+                className={`rounded-3xl border border-slate-200 bg-white overflow-hidden chameleon-paper ${fontClass}`}
               >
-                <header
-                  className={`pb-3.5 ${
-                    tpl.headerStyle === 'centered'
-                      ? 'text-center border-b border-slate-300'
-                      : tpl.headerStyle === 'colored_banner'
-                        ? 'rounded-xl p-5 text-white'
-                        : 'text-left border-b border-slate-300'
-                  }`}
-                  style={
-                    tpl.headerStyle === 'colored_banner'
-                      ? { backgroundColor: primaryColor }
-                      : { borderBottomColor: accentColor }
-                  }
-                >
-                  {editMode ? (
-                    <div className="space-y-2 text-left text-slate-900">
-                      <input
-                        value={result.headerBlock.fullName}
-                        onChange={(e) =>
-                          onUpdateResult({
-                            ...result,
-                            headerBlock: { ...result.headerBlock, fullName: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xl font-bold"
-                      />
-                      <input
-                        value={result.headerBlock.headline}
-                        onChange={(e) =>
-                          onUpdateResult({
-                            ...result,
-                            headerBlock: { ...result.headerBlock, headline: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-semibold"
-                      />
-                      <input
-                        value={result.headerBlock.contactLine}
-                        onChange={(e) =>
-                          onUpdateResult({
-                            ...result,
-                            headerBlock: { ...result.headerBlock, contactLine: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs"
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      <h1
-                        className="text-2xl font-bold tracking-tight"
-                        style={{
-                          color: tpl.headerStyle === 'colored_banner' ? '#FFFFFF' : primaryColor,
-                        }}
-                      >
-                        {result.headerBlock.fullName}
-                      </h1>
-                      {result.headerBlock.headline && (
-                        <p
-                          className="text-xs font-semibold mt-0.5"
-                          style={{
-                            color: tpl.headerStyle === 'colored_banner' ? '#E2E8F0' : accentColor,
-                          }}
-                        >
-                          {result.headerBlock.headline}
-                        </p>
-                      )}
-                      {result.headerBlock.contactLine && (
-                        <p
-                          className="text-[11.5px] mt-1"
-                          style={{
-                            color: tpl.headerStyle === 'colored_banner' ? '#CBD5E1' : '#475569',
-                          }}
-                        >
-                          {result.headerBlock.contactLine}
-                        </p>
-                      )}
-                    </>
-                  )}
-                </header>
+                <table className="print-page-table w-full">
+                  <thead className="hidden print:table-header-group">
+                    <tr>
+                      <td className="print-page-header-spacer" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className={`print-page-body ${isEuropass ? 'europass-body' : ''}`}>
+                        {isEuropass ? (
+                          /* Faithful Europass Soft-Tint Header with Original Photo & Top-Right Badge */
+                          <header
+                            className="px-7 sm:px-9 pt-4 pb-5 space-y-3"
+                            style={{ backgroundColor: headerBgColor, color: headerTextColor }}
+                          >
+                            {headerLogoUrl && (
+                              <div className="flex justify-end">
+                                <img
+                                  src={headerLogoUrl}
+                                  alt="Europass"
+                                  className="h-8 w-auto object-contain"
+                                />
+                              </div>
+                            )}
+                            <div className="flex items-start gap-5">
+                              {profilePhotoUrl && (
+                                <img
+                                  src={profilePhotoUrl}
+                                  alt={result.headerBlock.fullName}
+                                  className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 rounded-full object-cover bg-white"
+                                  style={{
+                                    border: `2.5px solid ${accentColor}`,
+                                  }}
+                                />
+                              )}
+                              <div className="flex-1 min-w-0 space-y-2">
+                                {editMode ? (
+                                  <div className="space-y-2 text-left text-slate-900">
+                                    <input
+                                      value={result.headerBlock.fullName}
+                                      onChange={(e) =>
+                                        onUpdateResult({
+                                          ...result,
+                                          headerBlock: {
+                                            ...result.headerBlock,
+                                            fullName: e.target.value,
+                                          },
+                                        })
+                                      }
+                                      className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xl font-bold"
+                                    />
+                                    <input
+                                      value={result.headerBlock.headline}
+                                      onChange={(e) =>
+                                        onUpdateResult({
+                                          ...result,
+                                          headerBlock: {
+                                            ...result.headerBlock,
+                                            headline: e.target.value,
+                                          },
+                                        })
+                                      }
+                                      placeholder="Optional short headline"
+                                      className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-semibold"
+                                    />
+                                    <textarea
+                                      rows={3}
+                                      value={result.headerBlock.contactLine}
+                                      onChange={(e) =>
+                                        onUpdateResult({
+                                          ...result,
+                                          headerBlock: {
+                                            ...result.headerBlock,
+                                            contactLine: e.target.value,
+                                          },
+                                        })
+                                      }
+                                      className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs"
+                                    />
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div
+                                      className="pb-1.5"
+                                      style={{ borderBottom: `1.5px solid ${accentColor}` }}
+                                    >
+                                      <h1
+                                        className="text-2xl font-bold tracking-tight"
+                                        style={{ color: primaryColor }}
+                                      >
+                                        {result.headerBlock.fullName}
+                                      </h1>
+                                      {result.headerBlock.headline && (
+                                        <p
+                                          className="text-xs font-medium mt-0.5"
+                                          style={{ color: accentColor }}
+                                        >
+                                          {result.headerBlock.headline}
+                                        </p>
+                                      )}
+                                    </div>
+                                    {result.headerBlock.contactLine && (
+                                      <div className="text-[11px] leading-[1.6] text-slate-800">
+                                        {renderFormattedMetaLine(
+                                          result.headerBlock.contactLine,
+                                          accentColor
+                                        )}
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </header>
+                        ) : (
+                          /* Non-Europass Original PDF Layout (Classic, Sidebar, or Banner) */
+                          <div className="px-7 sm:px-10 pt-7 sm:pt-9">
+                            <header
+                              className={`pb-4 ${
+                                tpl.headerStyle === 'centered'
+                                  ? 'text-center border-b border-slate-300'
+                                  : tpl.headerStyle === 'colored_banner'
+                                    ? 'rounded-xl p-5'
+                                    : 'text-left border-b border-slate-300'
+                              }`}
+                              style={
+                                tpl.headerStyle === 'colored_banner'
+                                  ? { backgroundColor: headerBgColor, color: headerTextColor }
+                                  : { borderBottomColor: accentColor }
+                              }
+                            >
+                              <div
+                                className={`flex items-center gap-5 ${
+                                  tpl.photoPosition === 'right'
+                                    ? 'flex-row-reverse'
+                                    : tpl.headerStyle === 'centered' && !profilePhotoUrl
+                                      ? 'justify-center'
+                                      : 'flex-row'
+                                }`}
+                              >
+                                {profilePhotoUrl && tpl.photoPosition !== 'none' && (
+                                  <img
+                                    src={profilePhotoUrl}
+                                    alt={result.headerBlock.fullName}
+                                    className={`h-22 w-22 shrink-0 object-cover bg-white ${photoShapeClass}`}
+                                    style={{ border: `2px solid ${accentColor}` }}
+                                  />
+                                )}
+                                <div className="flex-1 min-w-0">
+                                  {editMode ? (
+                                    <div className="space-y-2 text-left text-slate-900">
+                                      <input
+                                        value={result.headerBlock.fullName}
+                                        onChange={(e) =>
+                                          onUpdateResult({
+                                            ...result,
+                                            headerBlock: {
+                                              ...result.headerBlock,
+                                              fullName: e.target.value,
+                                            },
+                                          })
+                                        }
+                                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xl font-bold"
+                                      />
+                                      <input
+                                        value={result.headerBlock.headline}
+                                        onChange={(e) =>
+                                          onUpdateResult({
+                                            ...result,
+                                            headerBlock: {
+                                              ...result.headerBlock,
+                                              headline: e.target.value,
+                                            },
+                                          })
+                                        }
+                                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-semibold"
+                                      />
+                                      <input
+                                        value={result.headerBlock.contactLine}
+                                        onChange={(e) =>
+                                          onUpdateResult({
+                                            ...result,
+                                            headerBlock: {
+                                              ...result.headerBlock,
+                                              contactLine: e.target.value,
+                                            },
+                                          })
+                                        }
+                                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs"
+                                      />
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <h1
+                                        className="text-2xl font-bold tracking-tight"
+                                        style={{
+                                          color:
+                                            tpl.headerStyle === 'colored_banner'
+                                              ? headerTextColor
+                                              : primaryColor,
+                                        }}
+                                      >
+                                        {result.headerBlock.fullName}
+                                      </h1>
+                                      {result.headerBlock.headline && (
+                                        <p
+                                          className="text-xs font-semibold mt-0.5"
+                                          style={{
+                                            color:
+                                              tpl.headerStyle === 'colored_banner'
+                                                ? headerIsLight
+                                                  ? accentColor
+                                                  : '#E2E8F0'
+                                                : accentColor,
+                                          }}
+                                        >
+                                          {result.headerBlock.headline}
+                                        </p>
+                                      )}
+                                      {result.headerBlock.contactLine && (
+                                        <p
+                                          className="text-[11.5px] mt-1"
+                                          style={{
+                                            color:
+                                              tpl.headerStyle === 'colored_banner'
+                                                ? headerIsLight
+                                                  ? '#334155'
+                                                  : '#CBD5E1'
+                                                : '#475569',
+                                          }}
+                                        >
+                                          {result.headerBlock.contactLine}
+                                        </p>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </header>
+                          </div>
+                        )}
 
-                {isTwoCol ? (
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-                    {tpl.layout === 'two_column_left' && (
-                      <div className="md:col-span-4 space-y-5 md:border-r md:border-slate-200 md:pr-4">
-                        {sidebarSections.map((sec) =>
-                          renderSectionBlock(sec, result.sections.indexOf(sec))
-                        )}
-                      </div>
-                    )}
-                    <div className="md:col-span-8 space-y-5">
-                      {mainSections.map((sec) =>
-                        renderSectionBlock(sec, result.sections.indexOf(sec))
-                      )}
-                    </div>
-                    {tpl.layout === 'two_column_right' && (
-                      <div className="md:col-span-4 space-y-5 md:border-l md:border-slate-200 md:pl-4">
-                        {sidebarSections.map((sec) =>
-                          renderSectionBlock(sec, result.sections.indexOf(sec))
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-5">
-                    {result.sections.map((sec, idx) => renderSectionBlock(sec, idx))}
-                  </div>
-                )}
+                        <div
+                          className={`py-6 space-y-5 ${
+                            isEuropass ? 'px-7 sm:px-9 europass-print-pad' : 'px-7 sm:px-10'
+                          }`}
+                        >
+                          {isTwoCol ? (
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+                              {tpl.layout === 'two_column_left' && (
+                                <div className="md:col-span-4 space-y-5 md:border-r md:border-slate-200 md:pr-4">
+                                  {sidebarSections.map((sec) =>
+                                    renderSectionBlock(sec, result.sections.indexOf(sec))
+                                  )}
+                                </div>
+                              )}
+                              <div className="md:col-span-8 space-y-5">
+                                {mainSections.map((sec) =>
+                                  renderSectionBlock(sec, result.sections.indexOf(sec))
+                                )}
+                              </div>
+                              {tpl.layout === 'two_column_right' && (
+                                <div className="md:col-span-4 space-y-5 md:border-l md:border-slate-200 md:pl-4">
+                                  {sidebarSections.map((sec) =>
+                                    renderSectionBlock(sec, result.sections.indexOf(sec))
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-4">
+                              {result.sections.map((sec, idx) => renderSectionBlock(sec, idx))}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                  <tfoot className="hidden print:table-footer-group">
+                    <tr>
+                      <td className="print-page-footer-spacer" />
+                    </tr>
+                  </tfoot>
+                </table>
               </article>
             )}
           </div>
@@ -1067,23 +1392,6 @@ export function CvStudioView({
                 ))}
               </div>
             </div>
-
-            {result.interviewPrepTips.length > 0 && (
-              <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-2.5">
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Lightbulb className="h-4 w-4 text-amber-500" />
-                  Interview Talking Points
-                </h3>
-                <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
-                  {result.interviewPrepTips.map((tip, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-                      <span>{tip}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
 
             {/* Live Web Research Summary & Sources */}
             <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-3">

@@ -58,6 +58,12 @@ export interface UploadedAttachment {
   textContent?: string;
   docxArrayBuffer?: ArrayBuffer;
   docxParagraphs?: DocxParagraphItem[];
+  /** Extracted client-side from uploaded PDF so the candidate's real photo is preserved */
+  profilePhotoDataUrl?: string;
+  /** Extracted client-side if the PDF has a top-right badge/logo (e.g. Europass) */
+  headerLogoDataUrl?: string;
+  /** True when uploaded PDF is detected as an official Europass CV */
+  isEuropassPdf?: boolean;
 }
 
 export interface CitationSource {
@@ -81,12 +87,19 @@ export interface FitSubScores {
 }
 
 export interface DetectedTemplateProfile {
+  templateArchetype: 'europass' | 'classic_clean' | 'modern_sidebar' | 'colored_banner' | 'minimal';
   layout: 'single_column' | 'two_column_left' | 'two_column_right';
-  headerStyle: 'centered' | 'left_aligned' | 'colored_banner';
+  headerStyle: 'europass_soft_band' | 'centered' | 'left_aligned' | 'colored_banner';
+  headerBgHex: string;
+  headerTextHex: string;
   fontFamily: 'sans' | 'serif' | 'mono';
   primaryColorHex: string;
   accentColorHex: string;
   dividerStyle: 'thin_line' | 'thick_accent' | 'uppercase_clean' | 'shaded_bar';
+  sectionMarker: 'dot' | 'none' | 'left_bar';
+  hasProfilePhoto: boolean;
+  photoShape: 'circle' | 'rounded' | 'square';
+  photoPosition: 'left' | 'right' | 'none';
   sectionOrder: string[];
   sidebarSections: string[];
   templateSummary: string;
@@ -141,10 +154,17 @@ export interface TailoredSectionEntry {
   bullets: string[];
 }
 
+export interface TailoredSectionTable {
+  headers: string[];
+  rows: string[][];
+  footnote?: string;
+}
+
 export interface TailoredSection {
   heading: string;
   placement: 'main' | 'sidebar';
   entries: TailoredSectionEntry[];
+  table?: TailoredSectionTable;
 }
 
 export interface TailoredCvHeader {

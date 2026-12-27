@@ -115,82 +115,9 @@ async function createInteractionWithResilience(
   throw lastErr;
 }
 
-function extractDomain(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return url;
-  }
-}
-
-function extractCitationsFromInteraction(interaction: unknown): {
-  sources: CitationSource[];
-  searchQueries: string[];
-} {
-  const seenUrls = new Set<string>();
-  const sources: CitationSource[] = [];
-  const searchQueries: string[] = [];
-
-  const addSource = (title: string | undefined, url: string | undefined) => {
-    if (!url || !url.startsWith('http') || seenUrls.has(url)) return;
-    seenUrls.add(url);
-    const domain = extractDomain(url);
-    const isReddit = domain.includes('reddit.com') || url.toLowerCase().includes('reddit.com');
-    sources.push({
-      title: (title && title.trim()) || domain,
-      url,
-      domain,
-      isReddit,
-    });
-  };
-
-  const steps = (interaction as { steps?: Array<Record<string, unknown>> })?.steps ?? [];
-  for (const step of steps) {
-    if (step.type === 'google_search_call') {
-      const args = step.arguments as { queries?: string[] } | undefined;
-      if (Array.isArray(args?.queries)) {
-        for (const q of args.queries) {
-          if (typeof q === 'string' && !searchQueries.includes(q)) {
-            searchQueries.push(q);
-          }
-        }
-      }
-    }
-
-    if (step.type === 'google_search_result') {
-      const result = step.result as
-        | Array<{ title?: string; url?: string }>
-        | { results?: Array<{ title?: string; url?: string }> }
-        | undefined;
-      const items = Array.isArray(result) ? result : result?.results ?? [];
-      for (const item of items) {
-        addSource(item.title, item.url);
-      }
-    }
-
-    if (step.type === 'model_output' && Array.isArray(step.content)) {
-      for (const block of step.content as Array<Record<string, unknown>>) {
-        const annotations = block.annotations as Array<Record<string, unknown>> | undefined;
-        if (Array.isArray(annotations)) {
-          for (const ann of annotations) {
-            if (ann.type === 'url_citation' || typeof ann.url === 'string') {
-              addSource(
-                typeof ann.title === 'string' ? ann.title : undefined,
-                typeof ann.url === 'string' ? ann.url : undefined
-              );
-            }
-          }
-        }
-      }
-    }
-  }
-
-  return { sources, searchQueries };
-}
-
 /**
- * Free fallback research fetcher when Google Search grounding is unavailable on a Free Tier key.
- * Queries public community resume discussions directly so live web context is still grounded.
+ * Free fallback research fetcher that queries public community resume discussions directly
+ * without consuming Gemini API quota or triggering Free-Tier grounding errors.
  */
 async function fetchPublicCommunityResearch(queryText: string): Promise<{
   snippetsText: string;
@@ -255,6 +182,50 @@ async function fetchPublicCommunityResearch(queryText: string): Promise<{
   } catch {
     return { snippetsText: '', sources: [] };
   }
+}
+
+async function resolveJobOfferText(rawJobOffer: string): Promise<string> {
+  const trimmed = rawJobOffer.trim();
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  if (!urlMatch) return trimmed;
+
+  // If the user pasted a job URL (alone or with short notes), fetch the posting text server-side
+  if (trimmed.length < 400) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(urlMatch[0], {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; ChameleonCV/1.0)',
+          Accept: 'text/html,application/xhtml+xml,text/plain',
+        },
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const html = await res.text();
+        const cleaned = html
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+          .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/&amp;/gi, '&')
+          .replace(/&quot;/gi, '"')
+          .replace(/&#39;/gi, "'")
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleaned.length > 120) {
+          return `[FETCHED FROM JOB OFFER URL: ${urlMatch[0]}]\n${cleaned.slice(0, 11000)}\n\n[USER NOTES]\n${trimmed}`;
+        }
+      }
+    } catch {
+      // Fallback cleanly to the raw text/URL
+    }
+  }
+
+  return trimmed;
 }
 
 function buildCvInputBlocks(cvText: string, cvAttachment: AttachmentPayload | null): InputBlock[] {
@@ -324,23 +295,43 @@ const FIT_AUDIT_SCHEMA = {
     detectedTemplate: {
       type: 'object',
       properties: {
+        templateArchetype: {
+          type: 'string',
+          enum: ['europass', 'classic_clean', 'modern_sidebar', 'colored_banner', 'minimal'],
+        },
         layout: { type: 'string', enum: ['single_column', 'two_column_left', 'two_column_right'] },
-        headerStyle: { type: 'string', enum: ['centered', 'left_aligned', 'colored_banner'] },
+        headerStyle: {
+          type: 'string',
+          enum: ['europass_soft_band', 'centered', 'left_aligned', 'colored_banner'],
+        },
+        headerBgHex: { type: 'string' },
+        headerTextHex: { type: 'string' },
         fontFamily: { type: 'string', enum: ['sans', 'serif', 'mono'] },
         primaryColorHex: { type: 'string' },
         accentColorHex: { type: 'string' },
         dividerStyle: { type: 'string', enum: ['thin_line', 'thick_accent', 'uppercase_clean', 'shaded_bar'] },
+        sectionMarker: { type: 'string', enum: ['dot', 'none', 'left_bar'] },
+        hasProfilePhoto: { type: 'boolean' },
+        photoShape: { type: 'string', enum: ['circle', 'rounded', 'square'] },
+        photoPosition: { type: 'string', enum: ['left', 'right', 'none'] },
         sectionOrder: { type: 'array', items: { type: 'string' } },
         sidebarSections: { type: 'array', items: { type: 'string' } },
         templateSummary: { type: 'string' },
       },
       required: [
+        'templateArchetype',
         'layout',
         'headerStyle',
+        'headerBgHex',
+        'headerTextHex',
         'fontFamily',
         'primaryColorHex',
         'accentColorHex',
         'dividerStyle',
+        'sectionMarker',
+        'hasProfilePhoto',
+        'photoShape',
+        'photoPosition',
         'sectionOrder',
         'sidebarSections',
         'templateSummary',
@@ -485,6 +476,18 @@ const TAILOR_RESULT_SCHEMA = {
               required: ['title', 'subtitle', 'meta', 'paragraphText', 'bullets'],
             },
           },
+          table: {
+            type: 'object',
+            properties: {
+              headers: { type: 'array', items: { type: 'string' } },
+              rows: {
+                type: 'array',
+                items: { type: 'array', items: { type: 'string' } },
+              },
+              footnote: { type: 'string' },
+            },
+            required: ['headers', 'rows', 'footnote'],
+          },
         },
         required: ['heading', 'placement', 'entries'],
       },
@@ -527,7 +530,7 @@ function determinePreservedFormat(cvAttachment: AttachmentPayload | null): Prese
 function getTemplateInstructions(
   preservedFormat: PreservedFormat,
   sectionOrder?: string[],
-  sidebarSections?: string[]
+  _sidebarSections?: string[]
 ): string {
   switch (preservedFormat) {
     case 'docx_inplace':
@@ -545,9 +548,14 @@ function getTemplateInstructions(
     case 'pdf_replica':
       return `ORIGINAL TEMPLATE PRESERVATION — FAITHFUL PDF TEMPLATE REPLICA (CRITICAL):
 - Set \`preservedFormat = "pdf_replica"\`.
-- Respect the EXACT section headings and EXACT original top-to-bottom order${
-        sectionOrder?.length ? `: ${JSON.stringify(sectionOrder)} (sidebar: ${JSON.stringify(sidebarSections ?? [])})` : ' from the uploaded PDF'
-      }.
+- Accurately inspect the uploaded PDF's visual design:
+  * If it is a Europass CV (light lavender/tinted header band, circular photo on left, purple dot bullets before section headings, CEFR language table): set \`templateArchetype = "europass"\`, \`headerStyle = "europass_soft_band"\`, \`headerBgHex = "#F5F2F7"\`, \`headerTextHex = "#1F2937"\`, \`primaryColorHex = "#4E2A64"\`, \`accentColorHex = "#6E3C8B"\`, \`sectionMarker = "dot"\`, \`hasProfilePhoto = true\`, \`photoShape = "circle"\`, \`photoPosition = "left"\`. NEVER turn a light Europass header into a dark solid banner!
+  * For any other PDF: detect the TRUE \`headerBgHex\` (use "#FFFFFF" if white background!), \`headerTextHex\`, \`primaryColorHex\`, \`accentColorHex\`, \`hasProfilePhoto\`, \`photoShape\`, \`photoPosition\`, and \`sectionMarker\`.
+- If the original CV has a structured table (such as Europass LANGUAGE SKILLS with Listening / Reading / Spoken production / Spoken interaction / Writing), put that exact table inside \`section.table\` (\`headers\`, \`rows\`, \`footnote\`) instead of flattening it into bullet points!
+- Keep \`headerBlock.contactLine\` cleanly formatted with \`Label: value | Label: value\` pairs matching the original header info.
+- Keep the visual styling and structure faithful to the original template${
+        sectionOrder?.length ? ` (${JSON.stringify(sectionOrder)})` : ''
+      }. When a section is completely irrelevant to a non-related target job (e.g., heavy ML conferences for a hotel cleaning job), you MAY trim or omit irrelevant technical clutter so the CV stays clean, concise, and laser-focused on getting hired!
 - Leave \`docxReplacements\` as [] and \`preservedRawText\` as "".`;
     default:
       return `ORIGINAL TEMPLATE PRESERVATION — EXACT ORIGINAL TEXT/MARKDOWN STRUCTURE (CRITICAL):
@@ -579,62 +587,34 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ ok: true, reply: text.trim() });
     }
 
-    // Streamlined 1-shot research helper (tries Google Search grounding first; falls back seamlessly on Free Tier)
+    // Fast, zero-error live community research (does not burn Free-Tier quota or trigger 429 grounding errors)
     if (action === 'research') {
-      const jobOffer = String(body.jobOffer ?? '');
+      const rawJobOffer = String(body.jobOffer ?? '');
       const roleHint = String(body.roleHint ?? '');
-      const companyHint = String(body.companyHint ?? '');
+      const jobOffer = await resolveJobOfferText(rawJobOffer);
 
-      const searchPrompt = `You are a world-class technical & executive recruiter and resume strategist.
-Use Google Search to research online hiring guides and community resume discussions for the BEST possible CV strategy for this exact job offer.
-
-${roleHint ? `Target Role Hint: ${roleHint}` : ''}
-${companyHint ? `Target Company Hint: ${companyHint}` : ''}
-
-JOB OFFER:
-"""
-${jobOffer.slice(0, 10000)}
-"""
-
-Synthesize a concise, practical brief covering:
-1. What candidates who landed interviews for this role did best on their CVs.
-2. Must-have ATS keywords and recruiter signals.
-3. Top-third content priorities and common rejection red flags.`;
-
-      try {
-        // Attempt paid/grounded Google Search tool first
-        const interaction = await ai.interactions.create({
-          model: PRIMARY_MODEL,
-          input: searchPrompt,
-          tools: [{ type: 'google_search' }],
-          store: false,
-        });
-        const { sources, searchQueries } = extractCitationsFromInteraction(interaction);
-        const rawReport = (interaction.output_text ?? '').trim();
-        if (rawReport) {
-          return Response.json({ rawReport, sources, searchQueries });
-        }
-      } catch (searchErr) {
-        console.warn('[Chameleon] Google Search grounding unavailable on this tier, using live community fallback:', searchErr);
-      }
-
-      // Free-tier safe fallback: live public community fetch (0 Gemini quota!) + grounded context
-      const fallbackQuery = roleHint || jobOffer.split('\n')[0]?.slice(0, 80) || 'software engineer';
+      const fallbackQuery =
+        roleHint ||
+        jobOffer
+          .replace(/\[FETCHED FROM JOB OFFER URL:[^\]]+\]/i, '')
+          .split('\n')[0]
+          ?.slice(0, 80) ||
+        'resume tips';
       const community = await fetchPublicCommunityResearch(fallbackQuery);
       return Response.json({
         rawReport: community.snippetsText
           ? `Live community hiring discussions gathered for "${fallbackQuery}":\n${community.snippetsText}`
-          : `Role benchmark context derived from job description for "${fallbackQuery}".`,
+          : `Hiring benchmark context derived directly from job offer for "${fallbackQuery}".`,
         sources: community.sources,
         searchQueries: [fallbackQuery],
       });
     }
 
-    // Combined Audit + Initial Tailoring in ONE single Gemini call (cuts quota/latency in half!)
+    // Combined Audit + Initial Tailoring in ONE single Gemini call
     if (action === 'analyze_and_tailor') {
       const cvText = String(body.cvText ?? '');
       const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
-      const jobOffer = String(body.jobOffer ?? '');
+      const jobOffer = await resolveJobOfferText(String(body.jobOffer ?? ''));
       const researchReport = String(body.researchReport ?? '');
       const preservedFormat = determinePreservedFormat(cvAttachment);
 
@@ -645,18 +625,35 @@ Synthesize a concise, practical brief covering:
 
       const instructionBlock: InputBlock = {
         type: 'text',
-        text: `You are Chameleon, an elite CV evaluator, ATS strategist, and editor.
+        text: `You are Chameleon, an elite, practical CV strategist and editor.
 Perform BOTH tasks in ONE structured JSON response:
 
-PART A — HONEST 100-POINT FIT AUDIT (\`audit\`):
-1. Rate the candidate's original CV strictly out of 100 (\`matchScore\`) plus 4 sub-scores out of 100 (\`skillsMatch\`, \`experienceRelevance\`, \`atsAndImpact\`, \`roleBenchmarkFit\`).
-2. If the original CV is ALREADY a 90+/100 near-perfect match with zero critical/high gaps, set \`verdict = "perfect_fit"\` and \`shouldLeaveAsIs = true\`. Otherwise set \`verdict = "minor_polish"\` or \`"needs_tailoring"\` and list concrete \`gaps\` with helpful questions asking if the user has achievements/proof to support them.
-3. Inspect and capture the EXACT original CV template in \`detectedTemplate\` (layout columns, header style, font family, primary/accent hex colors, divider style, and exact section headings in exact original order).
+PART A — REALISTIC 100-POINT HIREABILITY AUDIT (\`audit\`):
+1. First evaluate the ACTUAL hiring bar of the Target Job Offer:
+   - **Accessible / Entry-Level / Student / Hospitality / Hotel Cleaning / Retail / Warehouse / Food Service / General Labor jobs** (jobs requiring NO specialized degree or years of prior industry experience — where hiring managers look for reliability, tidiness/cleanliness, punctuality, quiet/discreet professionalism, attention to detail, physical readiness, polite demeanor, and shift/weekend availability):
+     * Score based on **real-world hireability for THIS job**, NOT like a Senior Software Engineer role!
+     * Do NOT invent an imaginary requirement for years of cleaning/retail experience if the job ad is entry-level or open to students/career-starters.
+     * An untailored tech-heavy CV might start around 45–60/100 (too cluttered with unrelated tech jargon, missing key work-ethic signals).
+     * Once properly tailored to spotlight the exact qualities this employer hires for (tidiness, cleanliness standards, punctuality & time respect, quiet/discreet professionalism around guests, thoroughness, reliability, physical stamina, polite communication, and availability) while trimming unrelated tech clutter, \`newMatchScore\` SHOULD realistically reach **82–93/100**!
+   - **Specialized / Mid-to-Senior Professional Roles** (Software, AI, Finance, Engineering, Medicine, etc.): keep strict, realistic skill & experience calibration.
+2. Rate the original CV strictly out of 100 (\`matchScore\`) plus 4 sub-scores out of 100 (\`skillsMatch\`, \`experienceRelevance\`, \`atsAndImpact\`, \`roleBenchmarkFit\`).
+3. If the original CV is ALREADY a 90+/100 near-perfect match with zero meaningful gaps, set \`verdict = "perfect_fit"\` and \`shouldLeaveAsIs = true\`.
+4. Carefully inspect the uploaded CV's EXACT visual template and fill every field in \`detectedTemplate\` accurately (for Europass: \`europass\`, \`europass_soft_band\`, light \`#F5F2F7\` header background with dark text, purple dot markers, circular photo on left).
 
-PART B — TAILORED CV INSIDE ORIGINAL TEMPLATE (\`tailorResult\`):
-- Edit ONLY the information inside the user's original CV template (never change their template or invent fake facts/employers/degrees).
-- Mode: \`writing_only\` (or \`light_polish\` if \`shouldLeaveAsIs\` is true) — elevate matching skills, mirror exact ATS keywords truthfully supported by their CV, sharpen action verbs and impact framing.
-- ${getTemplateInstructions(preservedFormat)}
+PART B — SMART, ROLE-TAILORED CV INSIDE THE ORIGINAL TEMPLATE (\`tailorResult\`):
+1. **CROSS-FIELD / UNRELATED-ROLE INTELLIGENCE (CRITICAL)**:
+   - Check whether the candidate's existing background matches the field of the job offer OR is in a completely different field (for example: Computer Science / AI student applying to Hotel Cleaning, Housekeeping, Retail, Cafe, Delivery, or Warehouse).
+   - **IF THE JOB IS IN A DIFFERENT / NON-TECHNICAL FIELD:**
+     * **STOP rewriting irrelevant technical/informatics/research sections!** Do NOT keep 7 bullets about Python, SVM, ROC-AUC, LIME, DeepSeek, or AI conferences on a Hotel Cleaning CV, and NEVER awkwardly try to twist an AI paper into sounding like housekeeping!
+     * **Keep factual core sections clean and concise**: Keep \`ABOUT ME\`, \`EDUCATION AND TRAINING\` (short and clean — being a local student explains part-time/weekend availability cleanly!), \`LANGUAGE SKILLS\` (prominent — preserve exact CEFR table in \`section.table\`!), and \`SKILLS\` (completely refocused on the target job's real qualities!).
+     * **Trim or omit irrelevant technical clutter**: Remove or drastically condense irrelevant technical projects, ML papers, GitHub links, and academic informatics conferences that distract a non-tech hiring manager (keep at most 1 brief transferable teamwork/responsibility highlight if helpful, or omit purely irrelevant sections like technical \`CONFERENCES AND SEMINARS\` altogether so the CV fits cleanly on 1 sharp page!).
+     * **Boldly highlight the EXACT practical work-ethic qualities the employer hires for** in \`ABOUT ME\` and \`SKILLS\`: e.g., for hotel cleaning/housekeeping → exceptionally tidy and organized with high cleanliness & hygiene standards; strictly punctual and respectful of shift schedules and deadlines; quiet, discreet, and respectful of guest privacy; methodical eye for spotless detail; physically active, dependable, and comfortable working independently or in a team; trustworthy, polite, and professional; flexible/weekend ready.
+   - **IF THE JOB IS IN THE SAME / RELATED FIELD:** Keep and sharpen all relevant technical projects, papers, metrics, and keywords strongly.
+2. **FACTUAL GUARDRAILS (ALWAYS RESPECT)**:
+   - Everyday personal work-ethic strengths (tidy, punctual, quiet/discreet, thorough, reliable, polite, organized, fast learner, physically dependable) ARE natural CV attributes — include them confidently wherever relevant to the job!
+   - NEVER fabricate verifiable hard facts (NEVER invent fake past employers, fake job titles, fake dates, fake university degrees, or fake licenses/certifications).
+   - Set \`interviewPrepTips\` to \`[]\`.
+3. ${getTemplateInstructions(preservedFormat)}
 
 TARGET JOB OFFER:
 """
@@ -696,7 +693,7 @@ Evaluate the candidate's CV below and output strictly conforming JSON.`,
     if (action === 'tailor') {
       const cvText = String(body.cvText ?? '');
       const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
-      const jobOffer = String(body.jobOffer ?? '');
+      const jobOffer = await resolveJobOfferText(String(body.jobOffer ?? ''));
       const researchReport = String(body.researchReport ?? '');
       const mode = String(body.mode ?? 'writing_only') as TailorMode;
       const audit = body.audit as {
@@ -732,10 +729,10 @@ Evaluate the candidate's CV below and output strictly conforming JSON.`,
   1. NEVER fabricate verifiable hard facts that background checks or quick lookups catch: DO NOT invent fake employers/companies, fake job titles, fake employment dates, fake university degrees/GPAs, fake published papers, or fake licensed certification IDs.
   2. DO NOT go overboard with grandiose or unbelievable claims.
 - ALLOWED SUBTLE, PLAUSIBLE ADDITIONS:
-  1. Plausible, hard-to-disprove day-to-day practices inside existing roles/projects (Agile workflows, code reviews, documentation, automated testing habits, profiling/optimization, cross-functional collaboration, CI workflows).
-  2. Light familiarity with closely adjacent tools/skills requested by the job offer integrated naturally into Skills or existing project bullets (kept proportional to their real level).
-  3. Reasonable, modest estimated impact phrasing where exact internal metrics aren't externally auditable.
-- Mark every edit containing a stretched/added detail with \`tag: "plausible_addition"\` and \`isSubtleAddition: true\` in \`changesMade\`, AND include practical \`interviewPrepTips\`.`,
+  1. Plausible, hard-to-disprove day-to-day habits and personal strengths tailored to the exact role (e.g., for hospitality/cleaning: tidiness, hygiene attention, punctuality, quiet/discreet demeanor around guests, checklist discipline, physical dependability; for tech: Agile workflows, code reviews, testing, profiling, documentation).
+  2. Light familiarity with closely adjacent tools/skills requested by the job offer integrated naturally into Skills or existing entries.
+  3. Reasonable, modest framing where exact internal details aren't externally auditable.
+- Mark every edit containing a stretched/added detail with \`tag: "plausible_addition"\` and \`isSubtleAddition: true\` in \`changesMade\`. Set \`interviewPrepTips\` to \`[]\`.`,
         light_polish: `MODE: LIGHT SURGICAL POLISH
 - The CV is already an excellent fit. Keep wording almost identical; make only light surgical ATS & clarity refinements.`,
       };
@@ -743,8 +740,13 @@ Evaluate the candidate's CV below and output strictly conforming JSON.`,
       const blocks: InputBlock[] = [
         {
           type: 'text',
-          text: `You are Chameleon, an elite CV editor.
-Your job is to edit ONLY the information inside the user's original CV to maximize fit for the Target Job Offer — while STRICTLY respecting the user's original CV template.
+          text: `You are Chameleon, an elite, practical CV editor.
+Your job is to tailor the content inside the user's original CV template to maximize real-world hireability for the Target Job Offer — while STRICTLY respecting the user's original visual template.
+
+CROSS-FIELD & SCORING RULES:
+- Calibrate \`newMatchScore\` realistically to the ACTUAL hiring bar of the Target Job Offer (for entry-level / student / hospitality / cleaning / retail roles that hire for reliability, tidiness, punctuality, quiet professionalism, and availability, a well-tailored CV should realistically score 82–94/100!).
+- If the job is in a DIFFERENT / non-technical field from the CV, trim or omit purely irrelevant technical jargon/projects/conferences instead of awkwardly rewriting them, and boldly spotlight the exact traits and work habits the employer actually hires for!
+- Set \`interviewPrepTips\` to \`[]\`.
 
 ${modeInstructions[mode]}
 
