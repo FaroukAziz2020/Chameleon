@@ -374,159 +374,176 @@ export function CvStudioView({
   const sidebarSections = result ? result.sections.filter((s) => s.placement === 'sidebar') : [];
   const isTwoCol = tpl.layout !== 'single_column' && sidebarSections.length > 0;
 
-  const renderSectionBlock = (sec: TailorResult['sections'][number], secIdx: number) => (
-    <section key={`${sec.heading}-${secIdx}`} className="space-y-2">
-      <div className="cv-section-heading flex items-center gap-2">
-        {showDotMarker && (
-          <span
-            className="h-2.5 w-2.5 rounded-full shrink-0"
-            style={{ backgroundColor: accentColor }}
+  const renderEntryCard = (
+    entry: TailorResult['sections'][number]['entries'][number],
+    secIdx: number,
+    entryIdx: number
+  ) => (
+    <div key={entryIdx} className="cv-entry space-y-1">
+      {isEuropass ? (
+        <>
+          {entry.meta && (
+            <p className="text-[11px] font-medium text-slate-500">{entry.meta}</p>
+          )}
+          {(entry.title || entry.subtitle) && (
+            <p className="text-[12.5px] font-bold text-slate-950 leading-snug">
+              {entry.title}
+              {entry.subtitle && (
+                <span className="font-normal text-slate-700">
+                  {entry.title ? ' ' : ''}
+                  {entry.subtitle}
+                </span>
+              )}
+            </p>
+          )}
+        </>
+      ) : (
+        (entry.title || entry.subtitle || entry.meta) && (
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-[13px] font-bold text-slate-950">
+              {entry.title}
+              {entry.subtitle && (
+                <span className="font-medium text-slate-700">
+                  {entry.title ? ' — ' : ''}
+                  {entry.subtitle}
+                </span>
+              )}
+            </p>
+            {entry.meta && <p className="text-[11.5px] italic text-slate-500">{entry.meta}</p>}
+          </div>
+        )
+      )}
+      {entry.paragraphText &&
+        (editMode ? (
+          <textarea
+            rows={2}
+            value={entry.paragraphText}
+            onChange={(e) => updateSectionParagraph(secIdx, entryIdx, e.target.value)}
+            className="w-full rounded border border-cyan-300 p-1.5 text-xs"
           />
-        )}
-        <h2
-          className="flex-1 text-[11.5px] font-bold uppercase tracking-[0.08em] pb-1"
-          style={{
-            color: isEuropass ? '#1F2937' : primaryColor,
-            borderLeft: showLeftBarMarker ? `3px solid ${accentColor}` : undefined,
-            paddingLeft: showLeftBarMarker
-              ? '8px'
-              : tpl.dividerStyle === 'shaded_bar'
-                ? '6px'
-                : undefined,
-            borderBottom:
-              tpl.dividerStyle === 'uppercase_clean'
-                ? 'none'
-                : tpl.dividerStyle === 'thick_accent'
-                  ? `2px solid ${accentColor}`
-                  : isEuropass
-                    ? '1px solid #94A3B8'
-                    : `1px solid ${primaryColor}`,
-            backgroundColor: tpl.dividerStyle === 'shaded_bar' ? '#F1F5F9' : 'transparent',
-          }}
-        >
-          {sec.heading}
-        </h2>
-      </div>
-
-      <div className={`space-y-3 ${showDotMarker ? 'pl-4' : ''}`}>
-        {sec.entries.map((entry, entryIdx) => (
-          <div key={entryIdx} className="cv-entry space-y-1">
-            {isEuropass ? (
-              <>
-                {entry.meta && (
-                  <p className="text-[11px] font-medium text-slate-500">{entry.meta}</p>
-                )}
-                {(entry.title || entry.subtitle) && (
-                  <p className="text-[12.5px] font-bold text-slate-950 leading-snug">
-                    {entry.title}
-                    {entry.subtitle && (
-                      <span className="font-normal text-slate-700">
-                        {entry.title ? ' ' : ''}
-                        {entry.subtitle}
-                      </span>
-                    )}
-                  </p>
-                )}
-              </>
-            ) : (
-              (entry.title || entry.subtitle || entry.meta) && (
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="text-[13px] font-bold text-slate-950">
-                    {entry.title}
-                    {entry.subtitle && (
-                      <span className="font-medium text-slate-700">
-                        {entry.title ? ' — ' : ''}
-                        {entry.subtitle}
-                      </span>
-                    )}
-                  </p>
-                  {entry.meta && <p className="text-[11.5px] italic text-slate-500">{entry.meta}</p>}
-                </div>
-              )
-            )}
-            {entry.paragraphText &&
-              (editMode ? (
+        ) : (
+          <p className="text-[12px] leading-[1.48] text-slate-800 whitespace-pre-line">
+            {isEuropass && entry.paragraphText.includes('|') && entry.paragraphText.includes(':')
+              ? renderFormattedMetaLine(entry.paragraphText, accentColor)
+              : isEuropass && /Other language\(s\):/i.test(entry.paragraphText)
+                ? entry.paragraphText.replace(/\s*(Other language\(s\):)/i, '\n$1')
+                : entry.paragraphText}
+          </p>
+        ))}
+      {entry.bullets.length > 0 && (
+        <ul className="list-disc pl-4 space-y-1">
+          {entry.bullets.map((bullet, bi) => (
+            <li key={bi} className="text-[12px] leading-[1.46] text-slate-800">
+              {editMode ? (
                 <textarea
                   rows={2}
-                  value={entry.paragraphText}
-                  onChange={(e) => updateSectionParagraph(secIdx, entryIdx, e.target.value)}
+                  value={bullet}
+                  onChange={(e) => updateSectionBullet(secIdx, entryIdx, bi, e.target.value)}
                   className="w-full rounded border border-cyan-300 p-1.5 text-xs"
                 />
               ) : (
-                <p className="text-[12px] leading-[1.48] text-slate-800 whitespace-pre-line">
-                  {isEuropass && entry.paragraphText.includes('|') && entry.paragraphText.includes(':')
-                    ? renderFormattedMetaLine(entry.paragraphText, accentColor)
-                    : isEuropass && /Other language\(s\):/i.test(entry.paragraphText)
-                      ? entry.paragraphText.replace(/\s*(Other language\(s\):)/i, '\n$1')
-                      : entry.paragraphText}
-                </p>
-              ))}
-            {entry.bullets.length > 0 && (
-              <ul className="list-disc pl-4 space-y-1">
-                {entry.bullets.map((bullet, bi) => (
-                  <li key={bi} className="text-[12px] leading-[1.46] text-slate-800">
-                    {editMode ? (
-                      <textarea
-                        rows={2}
-                        value={bullet}
-                        onChange={(e) => updateSectionBullet(secIdx, entryIdx, bi, e.target.value)}
-                        className="w-full rounded border border-cyan-300 p-1.5 text-xs"
-                      />
-                    ) : (
-                      bullet
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ))}
+                bullet
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 
-        {/* Structured Table (e.g., Europass CEFR Language Skills grid) */}
-        {sec.table && sec.table.rows.length > 0 && (
-          <div className="cv-entry pt-1 space-y-1.5">
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-[11px] text-slate-800">
-                {sec.table.headers.length > 0 && (
-                  <thead>
-                    <tr className="border-b border-t border-slate-400 bg-slate-50/70">
-                      {sec.table.headers.map((h, hi) => (
-                        <th
-                          key={hi}
-                          className={`py-1.5 px-2 font-semibold text-slate-700 ${
-                            hi === 0 ? 'text-left' : 'text-center'
-                          }`}
-                        >
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                )}
-                <tbody>
-                  {sec.table.rows.map((row, ri) => (
-                    <tr key={ri} className="border-b border-slate-200">
-                      {row.map((cell, ci) => (
-                        <td
-                          key={ci}
-                          className={`py-1.5 px-2 ${
-                            ci === 0 ? 'font-bold text-slate-900 text-left uppercase' : 'text-center'
-                          }`}
-                        >
-                          {cell}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {sec.table.footnote && (
-              <p className="text-[10.5px] italic text-slate-500">{sec.table.footnote}</p>
-            )}
+  const renderSectionBlock = (sec: TailorResult['sections'][number], secIdx: number) => (
+    <section key={`${sec.heading}-${secIdx}`} className="space-y-2.5">
+      {/* Keep section heading paired with its first entry so headings never orphan or split mid-entry across pages */}
+      <div className="cv-section-start space-y-2">
+        <div className="cv-section-heading flex items-center gap-2">
+          {showDotMarker && (
+            <span
+              className="h-2.5 w-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: accentColor }}
+            />
+          )}
+          <h2
+            className="flex-1 text-[11.5px] font-bold uppercase tracking-[0.08em] pb-1"
+            style={{
+              color: isEuropass ? '#1F2937' : primaryColor,
+              borderLeft: showLeftBarMarker ? `3px solid ${accentColor}` : undefined,
+              paddingLeft: showLeftBarMarker
+                ? '8px'
+                : tpl.dividerStyle === 'shaded_bar'
+                  ? '6px'
+                  : undefined,
+              borderBottom:
+                tpl.dividerStyle === 'uppercase_clean'
+                  ? 'none'
+                  : tpl.dividerStyle === 'thick_accent'
+                    ? `2px solid ${accentColor}`
+                    : isEuropass
+                      ? '1px solid #94A3B8'
+                      : `1px solid ${primaryColor}`,
+              backgroundColor: tpl.dividerStyle === 'shaded_bar' ? '#F1F5F9' : 'transparent',
+            }}
+          >
+            {sec.heading}
+          </h2>
+        </div>
+
+        {sec.entries.length > 0 && (
+          <div className={showDotMarker ? 'pl-4' : ''}>
+            {renderEntryCard(sec.entries[0], secIdx, 0)}
           </div>
         )}
       </div>
+
+      {(sec.entries.length > 1 || (sec.table && sec.table.rows.length > 0)) && (
+        <div className={`space-y-3 ${showDotMarker ? 'pl-4' : ''}`}>
+          {sec.entries.slice(1).map((entry, idx) => renderEntryCard(entry, secIdx, idx + 1))}
+
+          {/* Structured Table (e.g., Europass CEFR Language Skills grid) */}
+          {sec.table && sec.table.rows.length > 0 && (
+            <div className="cv-entry pt-1 space-y-1.5">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[11px] text-slate-800">
+                  {sec.table.headers.length > 0 && (
+                    <thead>
+                      <tr className="border-b border-t border-slate-400 bg-slate-50/70">
+                        {sec.table.headers.map((h, hi) => (
+                          <th
+                            key={hi}
+                            className={`py-1.5 px-2 font-semibold text-slate-700 ${
+                              hi === 0 ? 'text-left' : 'text-center'
+                            }`}
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                  )}
+                  <tbody>
+                    {sec.table.rows.map((row, ri) => (
+                      <tr key={ri} className="border-b border-slate-200">
+                        {row.map((cell, ci) => (
+                          <td
+                            key={ci}
+                            className={`py-1.5 px-2 ${
+                              ci === 0 ? 'font-bold text-slate-900 text-left uppercase' : 'text-center'
+                            }`}
+                          >
+                            {cell}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {sec.table.footnote && (
+                <p className="text-[10.5px] italic text-slate-500">{sec.table.footnote}</p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 
@@ -1155,7 +1172,7 @@ export function CvStudioView({
                         )}
 
                         <div
-                          className={`${isTwoCol ? 'py-6 space-y-5' : 'pt-4 pb-1'} ${
+                          className={`${isTwoCol ? 'py-6 space-y-5' : 'pt-4 pb-6 print:pb-0 space-y-4 print:space-y-3.5'} ${
                             isEuropass ? 'px-7 sm:px-9 europass-print-pad' : 'px-7 sm:px-10'
                           }`}
                         >
@@ -1181,24 +1198,12 @@ export function CvStudioView({
                                 </div>
                               )}
                             </div>
-                          ) : null}
+                          ) : (
+                            result.sections.map((sec, idx) => renderSectionBlock(sec, idx))
+                          )}
                         </div>
                       </td>
                     </tr>
-                    {!isTwoCol &&
-                      result.sections.map((sec, idx) => (
-                        <tr key={`sec-row-${sec.heading}-${idx}`} className="cv-section-row">
-                          <td
-                            className={`${idx === result.sections.length - 1 ? 'pb-2 print:pb-0' : 'pb-4 print:pb-3'} ${
-                              isEuropass
-                                ? 'px-7 sm:px-9 europass-print-pad'
-                                : 'px-7 sm:px-10 print-page-body'
-                            }`}
-                          >
-                            {renderSectionBlock(sec, idx)}
-                          </td>
-                        </tr>
-                      ))}
                   </tbody>
                   <tfoot className="hidden print:table-footer-group">
                     <tr>

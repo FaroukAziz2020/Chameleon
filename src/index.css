@@ -150,7 +150,7 @@
     padding-right: 12mm !important;
   }
 
-  .cv-section-row {
+  .cv-section-start {
     break-inside: avoid;
     page-break-inside: avoid;
   }
