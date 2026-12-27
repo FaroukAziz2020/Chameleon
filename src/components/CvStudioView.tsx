@@ -1,24 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Award,
   Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Edit3,
   ExternalLink,
   FileDown,
+  FilePlus2,
+  Globe,
   LayoutTemplate,
   Lightbulb,
+  PenLine,
   Printer,
   ShieldCheck,
   Sparkles,
+  Upload,
   Wand2,
+  X,
 } from 'lucide-react';
 import type {
   CitationSource,
   DocxReplacement,
   FitAuditResult,
+  TailorMode,
   TailorResult,
   UploadedAttachment,
 } from '../types';
@@ -28,24 +38,40 @@ import {
   sectionsToPlainText,
 } from '../utils/cvExporter';
 import { patchDocxInPlace, triggerBlobDownload } from '../utils/docxTemplatePatcher';
+import { formatFileSize, parseUploadedFile } from '../utils/fileParsers';
 
 interface CvStudioViewProps {
   audit: FitAuditResult;
   sources: CitationSource[];
   cvAttachment: UploadedAttachment | null;
-  result: TailorResult;
+  result: TailorResult | null;
+  gapAnswers: Record<string, string>;
+  setGapAnswers: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  generalAchievementNote: string;
+  setGeneralAchievementNote: (v: string) => void;
+  evidenceFiles: UploadedAttachment[];
+  setEvidenceFiles: React.Dispatch<React.SetStateAction<UploadedAttachment[]>>;
   onUpdateResult: (next: TailorResult) => void;
-  onBackToAudit: () => void;
+  onRetailor: (mode: TailorMode) => void;
   onStartNew: () => void;
 }
 
 const TAG_STYLES: Record<string, string> = {
   achievement: 'bg-emerald-100 text-emerald-900 border-emerald-200',
-  keyword: 'bg-teal-100 text-teal-900 border-teal-200',
-  reframing: 'bg-sky-100 text-sky-900 border-sky-200',
-  highlight: 'bg-lime-100 text-lime-900 border-lime-200',
-  reddit_consensus: 'bg-orange-100 text-orange-900 border-orange-200',
+  keyword: 'bg-cyan-100 text-cyan-900 border-cyan-200',
+  reframing: 'bg-violet-100 text-violet-900 border-violet-200',
+  highlight: 'bg-fuchsia-100 text-fuchsia-900 border-fuchsia-200',
+  reddit_consensus: 'bg-indigo-100 text-indigo-900 border-indigo-200',
   plausible_addition: 'bg-amber-100 text-amber-950 border-amber-300',
+};
+
+const TAG_LABELS: Record<string, string> = {
+  achievement: 'achievement',
+  keyword: 'ats keyword',
+  reframing: 'reframing',
+  highlight: 'skill highlight',
+  reddit_consensus: 'web research',
+  plausible_addition: 'plausible addition',
 };
 
 function safeHex(val: string | undefined, fallback: string): string {
@@ -53,13 +79,63 @@ function safeHex(val: string | undefined, fallback: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(cleaned) ? cleaned : fallback;
 }
 
+function ChameleonScoreRing({ score, label }: { score: number; label: string }) {
+  const radius = 42;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, score));
+  const offset = circumference - (clamped / 100) * circumference;
+
+  return (
+    <div className="relative h-28 w-28 shrink-0 flex items-center justify-center">
+      <svg className="h-28 w-28 -rotate-90" viewBox="0 0 100 100">
+        <defs>
+          <linearGradient id="scoreRainbow" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#10B981" />
+            <stop offset="35%" stopColor="#06B6D4" />
+            <stop offset="70%" stopColor="#8B5CF6" />
+            <stop offset="100%" stopColor="#EC4899" />
+          </linearGradient>
+        </defs>
+        <circle cx="50" cy="50" r={radius} fill="none" stroke="#E2E8F0" strokeWidth="8.5" />
+        <circle
+          cx="50"
+          cy="50"
+          r={radius}
+          fill="none"
+          stroke="url(#scoreRainbow)"
+          strokeWidth="8.5"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          className="transition-all duration-700"
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <div className="flex items-baseline gap-0.5">
+          <span className="text-2xl font-bold font-code text-slate-950">{clamped}</span>
+          <span className="text-[11px] font-code font-semibold text-slate-400">/100</span>
+        </div>
+        <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+          {label}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function CvStudioView({
   audit,
   sources,
   cvAttachment,
   result,
+  gapAnswers,
+  setGapAnswers,
+  generalAchievementNote,
+  setGeneralAchievementNote,
+  evidenceFiles,
+  setEvidenceFiles,
   onUpdateResult,
-  onBackToAudit,
+  onRetailor,
   onStartNew,
 }: CvStudioViewProps) {
   const [editMode, setEditMode] = useState(false);
@@ -69,20 +145,27 @@ export function CvStudioView({
   const [patchedDocxHtml, setPatchedDocxHtml] = useState<string>('');
   const [patchedCount, setPatchedCount] = useState<number>(0);
 
+  const [boostOpen, setBoostOpen] = useState(false);
+  const [boostTab, setBoostTab] = useState<'achievements' | 'stretch' | 'writing'>('achievements');
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const evidenceInputRef = useRef<HTMLInputElement>(null);
+
   const tpl = audit.detectedTemplate;
   const primaryColor = safeHex(tpl.primaryColorHex, '#111827');
   const accentColor = safeHex(tpl.accentColorHex, '#0F766E');
-  const scoreDelta = result.newMatchScore - audit.matchScore;
+
+  const currentScore = result?.newMatchScore ?? audit.matchScore;
+  const currentSubScores = result?.newSubScores ?? audit.subScores;
+  const scoreDelta = result ? result.newMatchScore - audit.matchScore : 0;
 
   const isDocxInPlace =
-    result.preservedFormat === 'docx_inplace' && Boolean(cvAttachment?.docxArrayBuffer);
-  const isLatexInPlace = result.preservedFormat === 'latex_inplace';
-  const isTextInPlace = result.preservedFormat === 'text_inplace';
+    result?.preservedFormat === 'docx_inplace' && Boolean(cvAttachment?.docxArrayBuffer);
+  const isLatexInPlace = result?.preservedFormat === 'latex_inplace';
+  const isTextInPlace = result?.preservedFormat === 'text_inplace';
 
-  // Patch the user's actual original .docx file whenever docxReplacements change
   useEffect(() => {
     let cancelled = false;
-    if (!isDocxInPlace || !cvAttachment?.docxArrayBuffer) {
+    if (!result || !isDocxInPlace || !cvAttachment?.docxArrayBuffer) {
       setPatchedDocxBlob(null);
       setPatchedDocxHtml('');
       return;
@@ -112,15 +195,34 @@ export function CvStudioView({
     return () => {
       cancelled = true;
     };
-  }, [isDocxInPlace, cvAttachment?.docxArrayBuffer, result.docxReplacements]);
+  }, [result, isDocxInPlace, cvAttachment?.docxArrayBuffer]);
+
+  const handleEvidenceUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setEvidenceError(null);
+    const parsedList: UploadedAttachment[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const parsed = await parseUploadedFile(file);
+        parsedList.push(parsed);
+      } catch (err) {
+        setEvidenceError(err instanceof Error ? err.message : 'Could not read uploaded file.');
+      }
+    }
+    if (parsedList.length > 0) {
+      setEvidenceFiles((prev) => [...prev, ...parsedList]);
+    }
+  };
 
   const handleCopyText = async () => {
+    if (!result) return;
     await navigator.clipboard.writeText(sectionsToPlainText(result));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleDownloadPrimaryDocx = async () => {
+    if (!result) return;
     const slug = `${result.headerBlock.fullName || 'CV'}_${audit.roleTitle}`
       .replace(/[^a-z0-9]+/gi, '_')
       .replace(/^_+|_+$/g, '');
@@ -137,6 +239,7 @@ export function CvStudioView({
   };
 
   const handleDownloadRaw = () => {
+    if (!result) return;
     const ext = isLatexInPlace ? 'tex' : 'txt';
     const mime = isLatexInPlace ? 'text/x-tex;charset=utf-8' : 'text/plain;charset=utf-8';
     const slug = `${result.headerBlock.fullName || 'CV'}_${audit.roleTitle}`
@@ -146,6 +249,7 @@ export function CvStudioView({
   };
 
   const updateDocxReplacement = (idx: number, nextNewText: string) => {
+    if (!result) return;
     const nextReps: DocxReplacement[] = result.docxReplacements.map((r, i) =>
       i === idx ? { ...r, newText: nextNewText } : r
     );
@@ -153,6 +257,7 @@ export function CvStudioView({
   };
 
   const updateSectionBullet = (secIdx: number, entryIdx: number, bulletIdx: number, val: string) => {
+    if (!result) return;
     const nextSections = result.sections.map((sec, si) =>
       si === secIdx
         ? {
@@ -172,6 +277,7 @@ export function CvStudioView({
   };
 
   const updateSectionParagraph = (secIdx: number, entryIdx: number, val: string) => {
+    if (!result) return;
     const nextSections = result.sections.map((sec, si) =>
       si === secIdx
         ? {
@@ -192,8 +298,8 @@ export function CvStudioView({
         ? 'font-code'
         : 'font-sans';
 
-  const mainSections = result.sections.filter((s) => s.placement !== 'sidebar');
-  const sidebarSections = result.sections.filter((s) => s.placement === 'sidebar');
+  const mainSections = result ? result.sections.filter((s) => s.placement !== 'sidebar') : [];
+  const sidebarSections = result ? result.sections.filter((s) => s.placement === 'sidebar') : [];
   const isTwoCol = tpl.layout !== 'single_column' && sidebarSections.length > 0;
 
   const renderSectionBlock = (sec: TailorResult['sections'][number], secIdx: number) => (
@@ -237,7 +343,7 @@ export function CvStudioView({
                   rows={2}
                   value={entry.paragraphText}
                   onChange={(e) => updateSectionParagraph(secIdx, entryIdx, e.target.value)}
-                  className="w-full rounded border border-emerald-300 p-1.5 text-xs"
+                  className="w-full rounded border border-cyan-300 p-1.5 text-xs"
                 />
               ) : (
                 <p className="text-[12.5px] leading-[1.45] text-slate-800">{entry.paragraphText}</p>
@@ -251,7 +357,7 @@ export function CvStudioView({
                         rows={2}
                         value={bullet}
                         onChange={(e) => updateSectionBullet(secIdx, entryIdx, bi, e.target.value)}
-                        className="w-full rounded border border-emerald-300 p-1.5 text-xs"
+                        className="w-full rounded border border-cyan-300 p-1.5 text-xs"
                       />
                     ) : (
                       bullet
@@ -266,146 +372,428 @@ export function CvStudioView({
     </section>
   );
 
-  const subtleAdditionCount = result.changesMade.filter(
+  const subtleAdditionCount = (result?.changesMade ?? []).filter(
     (c) => c.isSubtleAddition || c.tag === 'plausible_addition'
   ).length;
+
+  const subScoreMeta = [
+    { label: 'Skills Match', prev: audit.subScores.skillsMatch, next: currentSubScores.skillsMatch, bar: 'from-emerald-400 to-teal-500' },
+    { label: 'Experience', prev: audit.subScores.experienceRelevance, next: currentSubScores.experienceRelevance, bar: 'from-cyan-400 to-sky-500' },
+    { label: 'ATS & Impact', prev: audit.subScores.atsAndImpact, next: currentSubScores.atsAndImpact, bar: 'from-violet-400 to-indigo-500' },
+    { label: 'Role Benchmark', prev: audit.subScores.roleBenchmarkFit, next: currentSubScores.roleBenchmarkFit, bar: 'from-fuchsia-400 to-amber-500' },
+  ];
 
   return (
     <div className="space-y-6 pb-10">
       {/* Top Action Bar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={onBackToAudit}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-950 transition"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Audit
-          </button>
-          <button
-            type="button"
-            onClick={onStartNew}
-            className="text-xs font-semibold text-emerald-800 hover:underline"
-          >
-            + Tailor for Another Offer
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onStartNew}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-950 transition"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          New CV / Job Offer
+        </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setEditMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-              editMode
-                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-            {editMode ? 'Editing On' : 'Quick Edit'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleCopyText()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? 'Copied!' : isLatexInPlace ? 'Copy .TEX' : 'Copy Text'}
-          </button>
-          {(isLatexInPlace || isTextInPlace) && (
+        {result && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleDownloadRaw}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {isLatexInPlace ? 'Download .TEX' : 'Download .TXT'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void handleDownloadPrimaryDocx()}
-            disabled={downloadingDocx}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-              isDocxInPlace
-                ? 'chameleon-gradient text-white shadow-sm hover:brightness-110'
-                : 'border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-            }`}
-          >
-            <FileDown className="h-3.5 w-3.5" />
-            {isDocxInPlace
-              ? 'Download Edited Original .DOCX'
-              : downloadingDocx
-                ? 'Building...'
-                : 'Download .DOCX'}
-          </button>
-          {!isLatexInPlace && (
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                isDocxInPlace
-                  ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  : 'chameleon-gradient text-white shadow-sm hover:brightness-110'
+              onClick={() => setEditMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                editMode
+                  ? 'border-violet-500 bg-violet-50 text-violet-900'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <Printer className="h-3.5 w-3.5" />
-              Print / Save PDF
+              <Edit3 className="h-3.5 w-3.5" />
+              {editMode ? 'Editing On' : 'Quick Edit'}
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyText()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? 'Copied!' : isLatexInPlace ? 'Copy .TEX' : 'Copy Text'}
+            </button>
+            {(isLatexInPlace || isTextInPlace) && (
+              <button
+                type="button"
+                onClick={handleDownloadRaw}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {isLatexInPlace ? 'Download .TEX' : 'Download .TXT'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleDownloadPrimaryDocx()}
+              disabled={downloadingDocx}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                isDocxInPlace
+                  ? 'chameleon-gradient text-white shadow-md hover:brightness-105'
+                  : 'border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+              }`}
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              {isDocxInPlace
+                ? 'Download Edited Original .DOCX'
+                : downloadingDocx
+                  ? 'Building...'
+                  : 'Download .DOCX'}
+            </button>
+            {!isLatexInPlace && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                  isDocxInPlace
+                    ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    : 'chameleon-gradient text-white shadow-md hover:brightness-105'
+                }`}
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Print / Save PDF
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Rating Out of 100 Jump + Original Template Preserved Banner */}
-      <section className="no-print rounded-2xl border border-emerald-200 bg-white p-5 chameleon-paper space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
-              {result.tailoringModeUsed === 'plausible_stretch' ? (
-                <Wand2 className="h-3.5 w-3.5 text-amber-700" />
+      {/* Vibrant 100-Point Fit Rating Card */}
+      <section className="no-print rounded-3xl border border-violet-200/70 bg-white/95 backdrop-blur-sm p-6 chameleon-paper space-y-5">
+        <div className="flex flex-col md:flex-row items-start md:items-center gap-6">
+          <ChameleonScoreRing
+            score={currentScore}
+            label={result ? 'New Rating' : 'Fit Rating'}
+          />
+          <div className="flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {audit.shouldLeaveAsIs && !result ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-3.5 py-1 text-xs font-bold text-white shadow-xs">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Perfect Fit ({audit.matchScore}/100) — Leave Your CV As-Is!
+                </span>
               ) : (
-                <Sparkles className="h-3.5 w-3.5 text-emerald-700" />
+                <>
+                  <span className="inline-flex items-center gap-1.5 rounded-full chameleon-dark-gradient px-3.5 py-1 text-xs font-code font-bold text-white">
+                    {audit.matchScore}/100 <ArrowRight className="h-3 w-3 text-cyan-300" />{' '}
+                    <span className="text-emerald-300">{currentScore}/100</span>
+                    {scoreDelta > 0 && <span className="text-amber-300">(+{scoreDelta})</span>}
+                  </span>
+                  {result && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-900">
+                      <Sparkles className="h-3.5 w-3.5 text-fuchsia-600" />
+                      {result.tailoringModeUsed === 'evidence_enriched'
+                        ? 'With Your Achievements'
+                        : result.tailoringModeUsed === 'plausible_stretch'
+                          ? 'Light Plausible Additions'
+                          : result.tailoringModeUsed === 'light_polish'
+                            ? 'Light Polish'
+                            : 'Writing & Skill Highlighting'}
+                    </span>
+                  )}
+                </>
               )}
-              {result.tailoringModeUsed === 'evidence_enriched'
-                ? 'Tailored With Your Achievements'
-                : result.tailoringModeUsed === 'plausible_stretch'
-                  ? 'Smart Plausible Additions Applied'
-                  : result.tailoringModeUsed === 'light_polish'
-                    ? 'Light Surgical Polish'
-                    : 'Writing & Skill-Highlighting Mode'}
-            </span>
 
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0B221B] px-3.5 py-1 text-xs font-code font-bold text-white">
-              Rating: {audit.matchScore}/100 <ArrowRight className="h-3 w-3 text-emerald-300" />{' '}
-              <span className="text-emerald-300">{result.newMatchScore}/100</span>
-              {scoreDelta > 0 && <span className="text-lime-300">(+{scoreDelta})</span>}
-            </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-200 bg-cyan-50/80 px-3 py-1 text-xs font-semibold text-cyan-900">
+                <LayoutTemplate className="h-3.5 w-3.5 text-cyan-700" />
+                {isDocxInPlace
+                  ? `Original .DOCX Patched (${patchedCount} edits)`
+                  : isLatexInPlace
+                    ? 'Original .TEX Preserved'
+                    : isTextInPlace
+                      ? 'Original Format Preserved'
+                      : 'Original Template Preserved'}
+              </span>
+            </div>
+
+            <h2 className="font-editorial text-3xl text-slate-950">
+              {audit.roleTitle}
+              {audit.companyName ? ` — ${audit.companyName}` : ''}
+            </h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              {result ? result.executiveNote : audit.verdictExplanation}
+            </p>
           </div>
-
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/80 px-3 py-1 text-xs font-semibold text-emerald-900">
-            <LayoutTemplate className="h-3.5 w-3.5 text-emerald-700" />
-            {isDocxInPlace
-              ? `Original .DOCX Patched In-Place (${patchedCount} edits)`
-              : isLatexInPlace
-                ? 'Original .TEX Template Preserved'
-                : isTextInPlace
-                  ? 'Original Structure Preserved'
-                  : 'Original PDF Layout Preserved'}
-          </span>
         </div>
 
-        <p className="text-sm text-slate-700 leading-relaxed">{result.executiveNote}</p>
-        <p className="text-xs text-slate-500">{result.templatePreservationNote}</p>
+        {/* Colorful 4-Pillar Sub-Scores out of 100 */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 border-t border-slate-100 pt-4">
+          {subScoreMeta.map((m) => (
+            <div key={m.label} className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700">{m.label}</span>
+                <span className="font-code font-bold text-slate-900">
+                  {result && m.next !== m.prev ? (
+                    <>
+                      <span className="text-slate-400 font-normal">{m.prev}→</span>
+                      {m.next}/100
+                    </>
+                  ) : (
+                    `${m.next}/100`
+                  )}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full bg-gradient-to-r ${m.bar} transition-all duration-700`}
+                  style={{ width: `${Math.max(0, Math.min(100, m.next))}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Perfect Fit Action Buttons OR Inline Booster Toggle */}
+        {audit.shouldLeaveAsIs && !result ? (
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onStartNew}
+              className="rounded-xl chameleon-gradient px-5 py-2.5 text-sm font-bold text-white shadow-md hover:brightness-105 transition"
+            >
+              Keep My CV &amp; Try Another Offer
+            </button>
+            <button
+              type="button"
+              onClick={() => onRetailor('light_polish')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm font-semibold text-violet-900 hover:bg-violet-100 transition"
+            >
+              <Sparkles className="h-4 w-4 text-violet-600" />
+              Apply Light Polish Anyway
+            </button>
+          </div>
+        ) : (
+          <div className="border-t border-slate-100 pt-3">
+            <button
+              type="button"
+              onClick={() => setBoostOpen((o) => !o)}
+              className="w-full flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-fuchsia-200/80 bg-gradient-to-r from-emerald-50/70 via-violet-50/70 to-amber-50/70 px-4 py-3 text-left hover:border-violet-300 transition"
+            >
+              <div className="flex items-center gap-2.5">
+                <Award className="h-4 w-4 text-fuchsia-600 shrink-0" />
+                <span className="text-xs sm:text-sm font-bold text-slate-900">
+                  Want an even stronger match? Add your real achievements, upload proof, or enable light plausible additions
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-violet-700">
+                {boostOpen ? 'Hide options' : 'Customize / Boost'}
+                {boostOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </span>
+            </button>
+
+            {boostOpen && (
+              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/60 p-5 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setBoostTab('achievements')}
+                    className={`rounded-xl border-2 p-3.5 text-left transition ${
+                      boostTab === 'achievements'
+                        ? 'border-emerald-500 bg-white shadow-xs'
+                        : 'border-slate-200 bg-white/60 hover:border-emerald-300'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <Award className="h-4 w-4 text-emerald-600" />
+                      Add Real Achievements
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Answer missing gaps or upload certificates/PDFs.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBoostTab('stretch')}
+                    className={`rounded-xl border-2 p-3.5 text-left transition ${
+                      boostTab === 'stretch'
+                        ? 'border-amber-500 bg-white shadow-xs'
+                        : 'border-slate-200 bg-white/60 hover:border-amber-300'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <Wand2 className="h-4 w-4 text-amber-600" />
+                      Light Plausible Additions
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Subtle, hard-to-disprove skill &amp; workflow touches.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBoostTab('writing')}
+                    className={`rounded-xl border-2 p-3.5 text-left transition ${
+                      boostTab === 'writing'
+                        ? 'border-cyan-500 bg-white shadow-xs'
+                        : 'border-slate-200 bg-white/60 hover:border-cyan-300'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <PenLine className="h-4 w-4 text-cyan-600" />
+                      Writing &amp; Highlighting Only
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Zero added claims — pure wording &amp; ATS polish.
+                    </p>
+                  </button>
+                </div>
+
+                {boostTab === 'achievements' && (
+                  <div className="space-y-4">
+                    {audit.gaps.map((gap) => (
+                      <div key={gap.id} className="rounded-xl bg-white p-3.5 border border-slate-200 space-y-1.5">
+                        <label htmlFor={`gap-${gap.id}`} className="block text-xs font-bold text-slate-900">
+                          {gap.questionForUser}
+                        </label>
+                        <p className="text-[11px] text-slate-500">Hint: {gap.suggestedEvidenceHint}</p>
+                        <textarea
+                          id={`gap-${gap.id}`}
+                          rows={2}
+                          value={gapAnswers[gap.id] ?? ''}
+                          onChange={(e) =>
+                            setGapAnswers((prev) => ({ ...prev, [gap.id]: e.target.value }))
+                          }
+                          placeholder="Describe your achievement, project, metric, or coursework..."
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50/50 p-2 text-xs text-slate-800 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                    ))}
+
+                    <textarea
+                      rows={2}
+                      value={generalAchievementNote}
+                      onChange={(e) => setGeneralAchievementNote(e.target.value)}
+                      placeholder="Any other achievements, metrics, awards, or links to include..."
+                      className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => evidenceInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 transition"
+                        >
+                          <FilePlus2 className="h-3.5 w-3.5" />
+                          Upload Proof Files (PDF, DOCX, Images)
+                        </button>
+                        <input
+                          ref={evidenceInputRef}
+                          type="file"
+                          multiple
+                          accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            void handleEvidenceUpload(e.target.files);
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBoostOpen(false);
+                          onRetailor('evidence_enriched');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl chameleon-gradient px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:brightness-105 transition"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Re-Tailor With My Achievements
+                      </button>
+                    </div>
+
+                    {evidenceError && (
+                      <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                        {evidenceError}
+                      </p>
+                    )}
+
+                    {evidenceFiles.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {evidenceFiles.map((f) => (
+                          <div
+                            key={f.id}
+                            className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-xs text-slate-800"
+                          >
+                            <span className="font-medium truncate max-w-[180px]">{f.name}</span>
+                            <span className="text-slate-400">{formatFileSize(f.sizeBytes)}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEvidenceFiles((prev) => prev.filter((item) => item.id !== f.id))
+                              }
+                              className="text-slate-400 hover:text-rose-600"
+                              aria-label={`Remove ${f.name}`}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {boostTab === 'stretch' && (
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+                    <p className="text-xs text-amber-950 leading-relaxed">
+                      Bridges missing requirements with subtle, realistic, hard-to-disprove details
+                      (adjacent tool familiarity, workflow habits, modest framing) while{' '}
+                      <strong>never</strong> inventing verifiable facts like employers, dates, degrees,
+                      or credential IDs. Every light addition is highlighted for your review.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoostOpen(false);
+                        onRetailor('plausible_stretch');
+                      }}
+                      className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-amber-700 transition"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      Re-Tailor With Light Additions
+                    </button>
+                  </div>
+                )}
+
+                {boostTab === 'writing' && (
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-xl border border-cyan-200 bg-cyan-50/70 p-4">
+                    <p className="text-xs text-cyan-950 leading-relaxed">
+                      Strict factual mode: zero added claims. Sharpens wording, aligns ATS keywords,
+                      and brings your strongest matching skills forward inside your original template.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoostOpen(false);
+                        onRetailor('writing_only');
+                      }}
+                      className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 transition"
+                    >
+                      <PenLine className="h-3.5 w-3.5" />
+                      Re-Tailor (Writing Only)
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
-      {/* Main Split: Preserved CV Output (7 cols) + Diff & Transparency Sidebar (5 cols) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <div className="xl:col-span-7">
-          {isDocxInPlace ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-7 sm:p-9 chameleon-paper space-y-5">
-              <div className="no-print flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
+      {/* Main Split: Preserved CV Output + Sidebar */}
+      {result ? (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <div className="xl:col-span-7">
+            {isDocxInPlace ? (
+              <div className="rounded-3xl border border-slate-200 bg-white p-7 sm:p-9 chameleon-paper space-y-5">
+                <div className="no-print border-b border-slate-100 pb-3">
                   <p className="text-sm font-bold text-slate-900">
                     Your Original Word File ({cvAttachment?.name}) — Updated In-Place
                   </p>
@@ -413,338 +801,355 @@ export function CvStudioView({
                     Fonts, tables, columns, margins, and colors are preserved 100% inside the downloaded .DOCX.
                   </p>
                 </div>
-              </div>
 
-              {editMode ? (
-                <div className="space-y-3">
-                  <p className="text-xs font-semibold text-emerald-800">
-                    Edit any patched paragraph below — your downloaded .DOCX updates automatically:
+                {editMode ? (
+                  <div className="space-y-3">
+                    <p className="text-xs font-semibold text-violet-800">
+                      Edit any patched paragraph below — your downloaded .DOCX updates automatically:
+                    </p>
+                    {result.docxReplacements.map((rep, idx) => (
+                      <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                        <p className="text-[11px] font-code text-slate-400">
+                          Paragraph #{rep.paragraphIndex} • Original: {rep.originalText}
+                        </p>
+                        <textarea
+                          rows={2}
+                          value={rep.newText}
+                          onChange={(e) => updateDocxReplacement(idx, e.target.value)}
+                          className="w-full rounded-lg border border-violet-300 bg-white p-2 text-xs text-slate-900"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : patchedDocxHtml ? (
+                  <div
+                    id="printable-cv"
+                    className="prose prose-sm max-w-none text-slate-800 [&_h1]:text-xl [&_h2]:text-base [&_p]:my-1.5 [&_ul]:my-1.5 [&_li]:my-0.5"
+                    dangerouslySetInnerHTML={{ __html: patchedDocxHtml }}
+                  />
+                ) : (
+                  <p className="text-xs text-slate-500">Preparing patched .DOCX preview...</p>
+                )}
+              </div>
+            ) : isLatexInPlace || (isTextInPlace && result.preservedRawText.trim()) ? (
+              <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 chameleon-paper space-y-3">
+                <div className="no-print flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <p className="text-sm font-bold text-slate-900">
+                    {isLatexInPlace
+                      ? `Original LaTeX Template (${cvAttachment?.name ?? 'resume.tex'}) — Content Updated`
+                      : 'Your Original CV Structure — Content Updated'}
                   </p>
-                  {result.docxReplacements.map((rep, idx) => (
-                    <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
-                      <p className="text-[11px] font-code text-slate-400">
-                        Paragraph #{rep.paragraphIndex} • Original: {rep.originalText}
-                      </p>
-                      <textarea
-                        rows={2}
-                        value={rep.newText}
-                        onChange={(e) => updateDocxReplacement(idx, e.target.value)}
-                        className="w-full rounded-lg border border-emerald-300 bg-white p-2 text-xs text-slate-900"
+                  <span className="text-[11px] text-slate-500">
+                    {editMode ? 'Editing directly' : 'Exact original format preserved'}
+                  </span>
+                </div>
+                {editMode ? (
+                  <textarea
+                    rows={28}
+                    value={result.preservedRawText}
+                    onChange={(e) => onUpdateResult({ ...result, preservedRawText: e.target.value })}
+                    className="w-full rounded-xl border border-violet-300 bg-slate-50/40 p-4 font-code text-xs leading-relaxed text-slate-900 focus:outline-none"
+                  />
+                ) : (
+                  <pre
+                    id="printable-cv"
+                    className={`whitespace-pre-wrap break-words text-[12.5px] leading-[1.55] text-slate-800 ${
+                      isLatexInPlace ? 'font-code text-xs bg-slate-50 rounded-xl p-4' : 'font-sans'
+                    }`}
+                  >
+                    {result.preservedRawText}
+                  </pre>
+                )}
+              </div>
+            ) : (
+              <article
+                id="printable-cv"
+                className={`rounded-3xl border border-slate-200 bg-white p-7 sm:p-10 chameleon-paper space-y-5 ${fontClass}`}
+              >
+                <header
+                  className={`pb-3.5 ${
+                    tpl.headerStyle === 'centered'
+                      ? 'text-center border-b border-slate-300'
+                      : tpl.headerStyle === 'colored_banner'
+                        ? 'rounded-xl p-5 text-white'
+                        : 'text-left border-b border-slate-300'
+                  }`}
+                  style={
+                    tpl.headerStyle === 'colored_banner'
+                      ? { backgroundColor: primaryColor }
+                      : { borderBottomColor: accentColor }
+                  }
+                >
+                  {editMode ? (
+                    <div className="space-y-2 text-left text-slate-900">
+                      <input
+                        value={result.headerBlock.fullName}
+                        onChange={(e) =>
+                          onUpdateResult({
+                            ...result,
+                            headerBlock: { ...result.headerBlock, fullName: e.target.value },
+                          })
+                        }
+                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xl font-bold"
+                      />
+                      <input
+                        value={result.headerBlock.headline}
+                        onChange={(e) =>
+                          onUpdateResult({
+                            ...result,
+                            headerBlock: { ...result.headerBlock, headline: e.target.value },
+                          })
+                        }
+                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs font-semibold"
+                      />
+                      <input
+                        value={result.headerBlock.contactLine}
+                        onChange={(e) =>
+                          onUpdateResult({
+                            ...result,
+                            headerBlock: { ...result.headerBlock, contactLine: e.target.value },
+                          })
+                        }
+                        className="w-full rounded-lg border border-violet-300 bg-white px-2.5 py-1 text-xs"
                       />
                     </div>
-                  ))}
-                </div>
-              ) : patchedDocxHtml ? (
-                <div
-                  id="printable-cv"
-                  className="prose prose-sm max-w-none text-slate-800 [&_h1]:text-xl [&_h2]:text-base [&_p]:my-1.5 [&_ul]:my-1.5 [&_li]:my-0.5"
-                  dangerouslySetInnerHTML={{ __html: patchedDocxHtml }}
-                />
-              ) : (
-                <p className="text-xs text-slate-500">Preparing patched .DOCX preview...</p>
-              )}
-            </div>
-          ) : isLatexInPlace || (isTextInPlace && result.preservedRawText.trim()) ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 chameleon-paper space-y-3">
-              <div className="no-print flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <p className="text-sm font-bold text-slate-900">
-                  {isLatexInPlace
-                    ? `Original LaTeX Template (${cvAttachment?.name ?? 'resume.tex'}) — Content Updated`
-                    : 'Your Original CV Structure — Content Updated'}
-                </p>
-                <span className="text-[11px] text-slate-500">
-                  {editMode ? 'Editing directly' : 'Exact original format preserved'}
-                </span>
-              </div>
-              {editMode ? (
-                <textarea
-                  rows={28}
-                  value={result.preservedRawText}
-                  onChange={(e) => onUpdateResult({ ...result, preservedRawText: e.target.value })}
-                  className="w-full rounded-xl border border-emerald-300 bg-slate-50/40 p-4 font-code text-xs leading-relaxed text-slate-900 focus:outline-none"
-                />
-              ) : (
-                <pre
-                  id="printable-cv"
-                  className={`whitespace-pre-wrap break-words text-[12.5px] leading-[1.55] text-slate-800 ${
-                    isLatexInPlace ? 'font-code text-xs bg-slate-50 rounded-xl p-4' : 'font-sans'
-                  }`}
-                >
-                  {result.preservedRawText}
-                </pre>
-              )}
-            </div>
-          ) : (
-            /* PDF Faithful Visual Replica matching detected template */
-            <article
-              id="printable-cv"
-              className={`rounded-2xl border border-slate-200 bg-white p-7 sm:p-10 chameleon-paper space-y-5 ${fontClass}`}
-            >
-              <header
-                className={`pb-3.5 ${
-                  tpl.headerStyle === 'centered'
-                    ? 'text-center border-b border-slate-300'
-                    : tpl.headerStyle === 'colored_banner'
-                      ? 'rounded-xl p-5 text-white'
-                      : 'text-left border-b border-slate-300'
-                }`}
-                style={
-                  tpl.headerStyle === 'colored_banner'
-                    ? { backgroundColor: primaryColor }
-                    : { borderBottomColor: accentColor }
-                }
-              >
-                {editMode ? (
-                  <div className="space-y-2 text-left text-slate-900">
-                    <input
-                      value={result.headerBlock.fullName}
-                      onChange={(e) =>
-                        onUpdateResult({
-                          ...result,
-                          headerBlock: { ...result.headerBlock, fullName: e.target.value },
-                        })
-                      }
-                      className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xl font-bold"
-                    />
-                    <input
-                      value={result.headerBlock.headline}
-                      onChange={(e) =>
-                        onUpdateResult({
-                          ...result,
-                          headerBlock: { ...result.headerBlock, headline: e.target.value },
-                        })
-                      }
-                      className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold"
-                    />
-                    <input
-                      value={result.headerBlock.contactLine}
-                      onChange={(e) =>
-                        onUpdateResult({
-                          ...result,
-                          headerBlock: { ...result.headerBlock, contactLine: e.target.value },
-                        })
-                      }
-                      className="w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs"
-                    />
+                  ) : (
+                    <>
+                      <h1
+                        className="text-2xl font-bold tracking-tight"
+                        style={{
+                          color: tpl.headerStyle === 'colored_banner' ? '#FFFFFF' : primaryColor,
+                        }}
+                      >
+                        {result.headerBlock.fullName}
+                      </h1>
+                      {result.headerBlock.headline && (
+                        <p
+                          className="text-xs font-semibold mt-0.5"
+                          style={{
+                            color: tpl.headerStyle === 'colored_banner' ? '#E2E8F0' : accentColor,
+                          }}
+                        >
+                          {result.headerBlock.headline}
+                        </p>
+                      )}
+                      {result.headerBlock.contactLine && (
+                        <p
+                          className="text-[11.5px] mt-1"
+                          style={{
+                            color: tpl.headerStyle === 'colored_banner' ? '#CBD5E1' : '#475569',
+                          }}
+                        >
+                          {result.headerBlock.contactLine}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </header>
+
+                {isTwoCol ? (
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+                    {tpl.layout === 'two_column_left' && (
+                      <div className="md:col-span-4 space-y-5 md:border-r md:border-slate-200 md:pr-4">
+                        {sidebarSections.map((sec) =>
+                          renderSectionBlock(sec, result.sections.indexOf(sec))
+                        )}
+                      </div>
+                    )}
+                    <div className="md:col-span-8 space-y-5">
+                      {mainSections.map((sec) =>
+                        renderSectionBlock(sec, result.sections.indexOf(sec))
+                      )}
+                    </div>
+                    {tpl.layout === 'two_column_right' && (
+                      <div className="md:col-span-4 space-y-5 md:border-l md:border-slate-200 md:pl-4">
+                        {sidebarSections.map((sec) =>
+                          renderSectionBlock(sec, result.sections.indexOf(sec))
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <>
-                    <h1
-                      className="text-2xl font-bold tracking-tight"
-                      style={{
-                        color: tpl.headerStyle === 'colored_banner' ? '#FFFFFF' : primaryColor,
-                      }}
-                    >
-                      {result.headerBlock.fullName}
-                    </h1>
-                    {result.headerBlock.headline && (
-                      <p
-                        className="text-xs font-semibold mt-0.5"
-                        style={{
-                          color: tpl.headerStyle === 'colored_banner' ? '#E2E8F0' : accentColor,
-                        }}
-                      >
-                        {result.headerBlock.headline}
-                      </p>
-                    )}
-                    {result.headerBlock.contactLine && (
-                      <p
-                        className="text-[11.5px] mt-1"
-                        style={{
-                          color: tpl.headerStyle === 'colored_banner' ? '#CBD5E1' : '#475569',
-                        }}
-                      >
-                        {result.headerBlock.contactLine}
-                      </p>
-                    )}
-                  </>
-                )}
-              </header>
-
-              {isTwoCol ? (
-                <div
-                  className={`grid grid-cols-1 md:grid-cols-12 gap-6 ${
-                    tpl.layout === 'two_column_right' ? '' : ''
-                  }`}
-                >
-                  {tpl.layout === 'two_column_left' && (
-                    <div className="md:col-span-4 space-y-5 md:border-r md:border-slate-200 md:pr-4">
-                      {sidebarSections.map((sec) =>
-                        renderSectionBlock(sec, result.sections.indexOf(sec))
-                      )}
-                    </div>
-                  )}
-                  <div className="md:col-span-8 space-y-5">
-                    {mainSections.map((sec) =>
-                      renderSectionBlock(sec, result.sections.indexOf(sec))
-                    )}
+                  <div className="space-y-5">
+                    {result.sections.map((sec, idx) => renderSectionBlock(sec, idx))}
                   </div>
-                  {tpl.layout === 'two_column_right' && (
-                    <div className="md:col-span-4 space-y-5 md:border-l md:border-slate-200 md:pl-4">
-                      {sidebarSections.map((sec) =>
-                        renderSectionBlock(sec, result.sections.indexOf(sec))
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  {result.sections.map((sec, idx) => renderSectionBlock(sec, idx))}
-                </div>
-              )}
-            </article>
-          )}
-        </div>
-
-        {/* Right Column: Changes, Highlighted Skills, Transparency Report, Interview Tips */}
-        <aside className="no-print xl:col-span-5 space-y-5">
-          {/* Updated Sub-scores Breakdown */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-3">
-            <h3 className="text-sm font-bold text-slate-900">
-              Updated Fit Breakdown ({result.newMatchScore}/100)
-            </h3>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              {[
-                { label: 'Skills Match', prev: audit.subScores.skillsMatch, next: result.newSubScores.skillsMatch },
-                { label: 'Experience', prev: audit.subScores.experienceRelevance, next: result.newSubScores.experienceRelevance },
-                { label: 'ATS & Impact', prev: audit.subScores.atsAndImpact, next: result.newSubScores.atsAndImpact },
-                { label: 'Role Benchmark', prev: audit.subScores.roleBenchmarkFit, next: result.newSubScores.roleBenchmarkFit },
-              ].map((m) => (
-                <div key={m.label} className="rounded-xl bg-slate-50 border border-slate-200/70 p-2.5">
-                  <p className="text-[11px] text-slate-500">{m.label}</p>
-                  <p className="font-code font-bold text-slate-900 mt-0.5">
-                    {m.prev} → <span className="text-emerald-700">{m.next}/100</span>
-                  </p>
-                </div>
-              ))}
-            </div>
+                )}
+              </article>
+            )}
           </div>
 
-          {result.skillsHighlighted.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-3">
-              <h3 className="text-sm font-bold text-slate-900">Skills Elevated to Shine</h3>
-              <div className="flex flex-wrap gap-1.5">
-                {result.skillsHighlighted.map((sk, idx) => (
-                  <span
+          <aside className="no-print xl:col-span-5 space-y-5">
+            {result.skillsHighlighted.length > 0 && (
+              <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-3">
+                <h3 className="text-sm font-bold text-slate-900">Skills Elevated to Shine</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {result.skillsHighlighted.map((sk, idx) => {
+                    const chipColors = [
+                      'bg-emerald-50 border-emerald-200 text-emerald-900',
+                      'bg-cyan-50 border-cyan-200 text-cyan-900',
+                      'bg-violet-50 border-violet-200 text-violet-900',
+                      'bg-fuchsia-50 border-fuchsia-200 text-fuchsia-900',
+                      'bg-amber-50 border-amber-200 text-amber-900',
+                    ];
+                    return (
+                      <span
+                        key={idx}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                          chipColors[idx % chipColors.length]
+                        }`}
+                      >
+                        {sk}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div
+              className={`rounded-3xl border p-5 space-y-2 ${
+                subtleAdditionCount > 0
+                  ? 'border-amber-200 bg-amber-50/70'
+                  : 'border-emerald-200 bg-emerald-50/70'
+              }`}
+            >
+              <h3
+                className={`text-sm font-bold flex items-center gap-2 ${
+                  subtleAdditionCount > 0 ? 'text-amber-950' : 'text-emerald-950'
+                }`}
+              >
+                <ShieldCheck
+                  className={`h-4 w-4 ${
+                    subtleAdditionCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                  }`}
+                />
+                {subtleAdditionCount > 0
+                  ? `Review Note (${subtleAdditionCount} Light Addition${subtleAdditionCount === 1 ? '' : 's'})`
+                  : 'Truthfulness Check'}
+              </h3>
+              <p className="text-xs text-slate-800/90 leading-relaxed">{result.transparencyReport}</p>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-3.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                Exact Info Edits ({result.changesMade.length})
+              </h3>
+              <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                {result.changesMade.map((chg, idx) => (
+                  <div
                     key={idx}
-                    className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-900"
+                    className={`rounded-2xl border p-3.5 space-y-2 ${
+                      chg.isSubtleAddition || chg.tag === 'plausible_addition'
+                        ? 'border-amber-300/80 bg-amber-50/40'
+                        : 'border-slate-200/80 bg-slate-50/70'
+                    }`}
                   >
-                    {sk}
-                  </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800">{chg.section}</span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                          TAG_STYLES[chg.tag] ?? 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {TAG_LABELS[chg.tag] ?? chg.tag.replace('_', ' ')}
+                      </span>
+                    </div>
+                    {chg.beforeSnippet && (
+                      <div className="rounded-lg bg-rose-50/70 border border-rose-200/60 px-2.5 py-1.5 text-[11.5px] text-rose-900 line-through decoration-rose-400/70">
+                        {chg.beforeSnippet}
+                      </div>
+                    )}
+                    <div className="rounded-lg bg-emerald-50/80 border border-emerald-200/70 px-2.5 py-1.5 text-[11.5px] text-emerald-950 font-medium">
+                      {chg.afterSnippet}
+                    </div>
+                    <p className="text-[11.5px] text-slate-600 leading-snug">{chg.reason}</p>
+                  </div>
                 ))}
               </div>
             </div>
-          )}
 
-          {/* Transparency & Guardrails Report */}
-          <div
-            className={`rounded-2xl border p-5 space-y-2 ${
-              subtleAdditionCount > 0
-                ? 'border-amber-200 bg-amber-50/50'
-                : 'border-emerald-200 bg-emerald-50/50'
-            }`}
-          >
-            <h3
-              className={`text-sm font-bold flex items-center gap-2 ${
-                subtleAdditionCount > 0 ? 'text-amber-950' : 'text-emerald-950'
-              }`}
-            >
-              <ShieldCheck
-                className={`h-4 w-4 ${
-                  subtleAdditionCount > 0 ? 'text-amber-700' : 'text-emerald-700'
-                }`}
-              />
-              {subtleAdditionCount > 0
-                ? `Review Note (${subtleAdditionCount} Light Addition${subtleAdditionCount === 1 ? '' : 's'})`
-                : 'Truthfulness Check'}
-            </h3>
-            <p className="text-xs text-slate-800/90 leading-relaxed">{result.transparencyReport}</p>
-          </div>
+            {result.interviewPrepTips.length > 0 && (
+              <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-2.5">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Lightbulb className="h-4 w-4 text-amber-500" />
+                  Interview Talking Points
+                </h3>
+                <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
+                  {result.interviewPrepTips.map((tip, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
+                      <span>{tip}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-          {/* Itemized Diff Changelog */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-3.5">
-            <h3 className="text-sm font-bold text-slate-900">
-              Exact Info Edits ({result.changesMade.length})
-            </h3>
-            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
-              {result.changesMade.map((chg, idx) => (
-                <div
-                  key={idx}
-                  className={`rounded-xl border p-3.5 space-y-2 ${
-                    chg.isSubtleAddition || chg.tag === 'plausible_addition'
-                      ? 'border-amber-300/80 bg-amber-50/40'
-                      : 'border-slate-200/80 bg-slate-50/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-800">{chg.section}</span>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                        TAG_STYLES[chg.tag] ?? 'bg-slate-100 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      {chg.tag.replace('_', ' ')}
-                    </span>
-                  </div>
-                  {chg.beforeSnippet && (
-                    <div className="rounded-lg bg-rose-50/70 border border-rose-200/60 px-2.5 py-1.5 text-[11.5px] text-rose-900 line-through decoration-rose-400/70">
-                      {chg.beforeSnippet}
-                    </div>
-                  )}
-                  <div className="rounded-lg bg-emerald-50/80 border border-emerald-200/70 px-2.5 py-1.5 text-[11.5px] text-emerald-950 font-medium">
-                    {chg.afterSnippet}
-                  </div>
-                  <p className="text-[11.5px] text-slate-600 leading-snug">{chg.reason}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {result.interviewPrepTips.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-2.5">
+            {/* Live Web Research Summary & Sources */}
+            <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Lightbulb className="h-4 w-4 text-amber-500" />
-                Interview Talking Points
+                <Globe className="h-4 w-4 text-cyan-600" />
+                Live Research Takeaways
               </h3>
-              <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
-                {result.interviewPrepTips.map((tip, idx) => (
+              <ul className="space-y-1.5 text-xs text-slate-700 leading-relaxed">
+                {audit.redditAndWebTakeaways.slice(0, 4).map((item, idx) => (
                   <li key={idx} className="flex items-start gap-2">
-                    <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-                    <span>{tip}</span>
+                    <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-cyan-500 shrink-0" />
+                    <span>{item}</span>
                   </li>
                 ))}
               </ul>
+              {sources.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+                  {sources.slice(0, 8).map((s, idx) => (
+                    <a
+                      key={idx}
+                      href={s.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-violet-300 hover:text-violet-900 max-w-full truncate"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-violet-500 shrink-0" />
+                      <span className="truncate">{s.title}</span>
+                      <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+          </aside>
+        </div>
+      ) : (
+        /* Perfect Fit — Show Strengths + Web Research Insights cleanly */
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="rounded-3xl border border-emerald-200 bg-white/95 p-6 chameleon-paper space-y-3">
+            <h3 className="text-sm font-bold text-slate-900">Why Your CV Already Shines</h3>
+            <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
+              {audit.strengths.map((s, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <span>{s}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
 
-          {sources.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 chameleon-paper space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Grounded Reddit &amp; Web Sources
-              </h3>
-              <div className="flex flex-wrap gap-1.5">
-                {sources.slice(0, 8).map((s, idx) => (
-                  <a
-                    key={idx}
-                    href={s.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-emerald-300 hover:text-emerald-900 max-w-full truncate"
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                        s.isReddit ? 'bg-orange-500' : 'bg-teal-500'
-                      }`}
-                    />
-                    <span className="truncate">{s.title}</span>
-                    <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
-        </aside>
-      </div>
+          <div className="rounded-3xl border border-cyan-200 bg-white/95 p-6 chameleon-paper space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Globe className="h-4 w-4 text-cyan-600" />
+              Live Web Research Benchmark
+            </h3>
+            <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
+              {audit.redditAndWebTakeaways.map((t, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-violet-500 shrink-0" />
+                  <span>{t}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,13 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#0B221B"/>
-  <path d="M44 22c-3.5-5-10-8-17-7-9 1.3-15 9-14 18 1 8.2 8 14 16 14 6.5 0 11.5-3.4 13.8-7.6 1.3-2.3 0.2-5.4-2.4-5.4-2.1 0-3.3 1.7-4.8 3.2-1.7 1.7-4 2.8-6.6 2.8-4.7 0-8.5-3.8-8.5-8.5S24.3 23 29 23c3.4 0 6.3 2 7.6 4.8 0.9 1.9 3.1 2.7 5 1.8 2.4-1.2 3.8-4.8 2.4-7.6z" fill="url(#g)"/>
-  <circle cx="38" cy="24" r="3" fill="#0B221B"/>
-  <circle cx="39" cy="23.5" r="1.2" fill="#ECFDF5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="g" x1="12" y1="15" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#34D399"/>
-      <stop offset="0.55" stop-color="#14B8A6"/>
-      <stop offset="1" stop-color="#A3E635"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="chameleonBody" x1="18" y1="92" x2="112" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="22%" stop-color="#EC4899"/>
+      <stop offset="46%" stop-color="#8B5CF6"/>
+      <stop offset="72%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="crest" x1="56" y1="22" x2="106" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="50%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="branch" x1="16" y1="100" x2="112" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="50%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
     </linearGradient>
   </defs>
+
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+
+  <!-- Branch -->
+  <path d="M18 98C44 92 80 91 110 95" stroke="url(#branch)" stroke-width="5" stroke-linecap="round" opacity="0.65"/>
+
+  <!-- Curled spiral tail + arched chameleon body + casque head -->
+  <path
+    d="M36 86
+       C26 86 20 79 21 70
+       C22 62 29 58 35 61
+       C39 63 40 69 36 72
+       C33 74 29 72 30 68
+       C24 69 24 78 32 80
+       C41 82 46 73 50 61
+       C55 46 68 34 84 34
+       C92 34 98 30 102 25
+       C106 32 108 40 112 48
+       C114 52 111 58 105 60
+       C97 63 91 64 85 67
+       C76 71 67 74 58 76
+       C51 82 44 86 36 86Z"
+    fill="url(#chameleonBody)"
+  />
+
+  <!-- Dorsal ridge / iridescent stripe accent -->
+  <path
+    d="M52 57C58 44 70 36 84 36C91 36 96 33 100 29"
+    stroke="url(#crest)"
+    stroke-width="4"
+    stroke-linecap="round"
+  />
+
+  <!-- Colorful chameleon stripes -->
+  <path d="M62 49L67 65" stroke="#FDE047" stroke-width="3.5" stroke-linecap="round" opacity="0.75"/>
+  <path d="M73 43L77 62" stroke="#F472B6" stroke-width="3.5" stroke-linecap="round" opacity="0.75"/>
+  <path d="M84 41L87 59" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" opacity="0.75"/>
+
+  <!-- Front and back legs gripping branch -->
+  <path d="M84 65L91 81L95 92" stroke="#10B981" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M61 73L58 84L63 93" stroke="#EC4899" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Expressive turret eye -->
+  <circle cx="97" cy="46" r="7.5" fill="#FEF08A"/>
+  <circle cx="98.5" cy="45.5" r="4.2" fill="#0F172A"/>
+  <circle cx="100" cy="44" r="1.5" fill="#FFFFFF"/>
+
+  <!-- Cute smile line -->
+  <path d="M101 56C105 56 108 54.5 110 52.5" stroke="#0F172A" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
 </svg>
