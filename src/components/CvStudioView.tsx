@@ -937,15 +937,7 @@ export function CvStudioView({
                 id="printable-cv"
                 className={`rounded-3xl border border-slate-200 bg-white overflow-hidden chameleon-paper ${fontClass}`}
               >
-                <table className="print-page-table w-full">
-                  <thead className="hidden print:table-header-group">
-                    <tr>
-                      <td className="print-page-header-spacer" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td className={`print-page-body ${isEuropass ? 'europass-body' : ''}`}>
+                <div className={`print-page-body ${isEuropass ? 'europass-body' : ''}`}>
                         {isEuropass ? (
                           /* Faithful Europass Soft-Tint Header with Original Photo & Top-Right Badge */
                           <header
@@ -1172,7 +1164,7 @@ export function CvStudioView({
                         )}
 
                         <div
-                          className={`${isTwoCol ? 'py-6 space-y-5' : 'pt-4 pb-6 print:pb-0 space-y-4 print:space-y-3.5'} ${
+                          className={`${isTwoCol ? 'py-6 space-y-5' : 'pt-4 pb-6 print:pb-4 space-y-4 print:space-y-3'} ${
                             isEuropass ? 'px-7 sm:px-9 europass-print-pad' : 'px-7 sm:px-10'
                           }`}
                         >
@@ -1202,15 +1194,7 @@ export function CvStudioView({
                             result.sections.map((sec, idx) => renderSectionBlock(sec, idx))
                           )}
                         </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                  <tfoot className="hidden print:table-footer-group">
-                    <tr>
-                      <td className="print-page-footer-spacer" />
-                    </tr>
-                  </tfoot>
-                </table>
+                </div>
               </article>
             )}
           </div>

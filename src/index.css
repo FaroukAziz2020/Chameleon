@@ -122,27 +122,16 @@
     max-width: none !important;
     width: 100% !important;
     background: #ffffff !important;
-  }
-
-  .print-page-table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-
-  .print-page-header-spacer {
-    height: 6mm;
-  }
-
-  .print-page-footer-spacer {
-    height: 5mm;
+    overflow: visible !important;
   }
 
   .print-page-body {
-    padding: 0 12mm !important;
+    padding: 8mm 12mm !important;
+    overflow: visible !important;
   }
 
   .print-page-body.europass-body {
-    padding: 0 !important;
+    padding: 0 0 8mm 0 !important;
   }
 
   .europass-print-pad {
@@ -151,17 +140,21 @@
   }
 
   .cv-section-start {
-    break-inside: avoid;
-    page-break-inside: avoid;
+    display: block;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    padding-top: 2mm;
   }
 
   .cv-section-heading {
-    break-after: avoid;
-    page-break-after: avoid;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
   }
 
   .cv-entry {
-    break-inside: avoid;
-    page-break-inside: avoid;
+    display: block;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    padding-top: 1.5mm;
   }
 }
