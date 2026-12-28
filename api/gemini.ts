@@ -126,7 +126,7 @@ async function createInteractionWithResilience(
 
   for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
     const model = modelsToTry[mIdx];
-    const perAttemptMs = mIdx === 0 ? 75_000 : 65_000;
+    const perAttemptMs = mIdx === 0 ? 135_000 : 65_000;
     const maxAttempts = mIdx === 0 ? 2 : 1;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -770,7 +770,7 @@ function getCoverLetterInstructions(config?: CoverLetterConfig, todayDate = getT
   * If the uploaded CV belongs to **Farouk Aziz** (the student from Tunisia who studied in Hungary and moved to Austria):
     - **ALWAYS INCLUDE (woven naturally & professionally, NEVER overly personal, emotional, or sympathy-seeking):**
       1. Note concisely and confidently that as a **fee-paying international student supported by his single mother**, he is deeply driven to succeed, build his own independence, and make her proud through dependable, high-standard work. Keep the framing strictly professional and forward-looking so hiring managers read strong motivation, accountability, and work ethic rather than a personal story.
-      2. Highlight his proven independence and goal orientation: **moving out from Tunisia to study in Hungary, succeeding there academically, and earning his next step moving to Austria** for his Master's.
+      2. Highlight his proven independence and goal orientation by **specifically naming all three countries** (NEVER generalize to just "Europe"): **moving independently from Tunisia to study in Hungary, succeeding academically there, and earning his next step moving to Austria** for his Master's.
     - **INCLUDE WHEN RELEVANT TO THE JOB OFFER:**
       1. If the job offer mentions **teamwork, collaboration, or working with others**, highlight his **university group projects** and **hackathon** experience.
       2. If the job offer mentions **extra initiatives, achievements, academic excellence, or going above and beyond**, highlight participating in **conferences** and **winning/placing at the TDK conference** alongside his active participation.
@@ -816,9 +816,10 @@ function getTemplateInstructions(
 - Accurately inspect the uploaded PDF's visual design:
   * If it is a Europass CV (light lavender/tinted header band, circular photo on left, purple dot bullets before section headings, CEFR language table): set \`templateArchetype = "europass"\`, \`headerStyle = "europass_soft_band"\`, \`headerBgHex = "#F5F2F7"\`, \`headerTextHex = "#1F2937"\`, \`primaryColorHex = "#4E2A64"\`, \`accentColorHex = "#6E3C8B"\`, \`sectionMarker = "dot"\`, \`hasProfilePhoto = true\`, \`photoShape = "circle"\`, \`photoPosition = "left"\`. NEVER turn a light Europass header into a dark solid banner!
   * For any other PDF: detect the TRUE \`headerBgHex\` (use "#FFFFFF" if white background!), \`headerTextHex\`, \`primaryColorHex\`, \`accentColorHex\`, \`hasProfilePhoto\`, \`photoShape\`, \`photoPosition\`, and \`sectionMarker\`.
-- If the original CV has a structured table (such as Europass LANGUAGE SKILLS with Listening / Reading / Spoken production / Spoken interaction / Writing), put that exact table inside \`section.table\` (\`headers\`, \`rows\`, \`footnote\`) instead of flattening it into bullet points!
+- If the original CV has a structured table (such as Europass LANGUAGE SKILLS), put that exact table inside \`section.table\` (\`headers\`, \`rows\`, \`footnote\`) instead of flattening it into bullet points!
+  * **EUROPASS LANGUAGE TABLE RULE (CRITICAL):** \`table.headers\` MUST ALWAYS be all 6 columns starting with \`"Language"\`: \`["Language", "Listening", "Reading", "Spoken production", "Spoken interaction", "Writing"]\`, and every row in \`table.rows\` MUST start with the uppercase language name (e.g. \`["ENGLISH", "C1", "C1", "B2", "B2", "B2"]\`, \`["FRENCH", "C1", "C1", "B1", "B1", "B1"]\`). NEVER omit the \`Language\` column! Put \`Mother tongue(s): ...\` and \`Other language(s):\` in \`entries[0].paragraphText\` (on two separate lines), and keep only the CEFR legend (\`Levels: A1 and A2: Basic user...\`) in \`table.footnote\`!
 - **HEADER RULE (CRITICAL):** NEVER add or invent a subtitle/tagline (\`headerBlock.headline\`) under the candidate's name if the original CV does not have one — set \`headerBlock.headline\` to \`""\`! NEVER put the target job title under their name on Europass or any CV that only shows the candidate's name!
-- Keep \`headerBlock.contactLine\` cleanly formatted with \`Label: value | Label: value\` pairs matching the original header info.
+- **CONTACT & LINKS PRESERVATION (CRITICAL):** Keep ALL of the candidate's real header contact details (Date of birth, Place of birth, Nationality, Phone, Email, Website, LinkedIn, GitHub, Address) intact in \`headerBlock.contactLine\` using \`Label: value | Label: value\` pairs — NEVER drop LinkedIn, GitHub, Website, or Address!
 - Keep the visual styling and structure faithful to the original template${
         sectionOrder?.length ? ` (${JSON.stringify(sectionOrder)})` : ''
       }. When a section is completely irrelevant to a non-related target job (e.g., heavy ML conferences for a hotel cleaning job), you MAY trim or omit irrelevant technical clutter so the CV stays clean, concise, and laser-focused on getting hired!
@@ -842,7 +843,7 @@ export async function POST(request: Request): Promise<Response> {
     const body = (await request.json()) as Record<string, unknown>;
     const action = String(body.action ?? '');
     const apiKey = getApiKey(typeof body.clientApiKey === 'string' ? body.clientApiKey : undefined);
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 72_000 } });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 132_000 } });
 
     if (action === 'test') {
       const { interaction } = await createInteractionWithResilience(ai, {
@@ -953,7 +954,7 @@ PART B — SMART, ROLE-TAILORED CV INSIDE THE ORIGINAL TEMPLATE (\`tailorResult\
      * **STOP rewriting irrelevant technical/informatics/research sections!** Do NOT keep 7 bullets about Python, SVM, ROC-AUC, LIME, DeepSeek, or AI conferences on a Hotel Cleaning CV, and NEVER awkwardly try to twist an AI paper into sounding like housekeeping!
      * **Keep factual core sections clean and concise**: Keep \`ABOUT ME\` (naturally integrating shift/weekend availability + key work traits), \`SKILLS\` (refocused on the target job's real practical qualities & subtle hands-on habits!), \`LANGUAGE SKILLS\` (prominent — preserve exact CEFR table in \`section.table\`!), and \`EDUCATION AND TRAINING\` (clean & factual).
      * **Trim or omit irrelevant technical clutter**: Remove irrelevant technical projects, ML papers, GitHub links, and academic informatics conferences so the CV stays clean, natural, and well-proportioned (1 crisp page instead of spilling 2 lines onto page 2!).
-   - **IF THE JOB IS IN THE SAME / RELATED FIELD:** Keep and sharpen all relevant technical projects, papers, metrics, and keywords strongly across up to 2 full pages.
+   - **IF THE JOB IS IN THE SAME / RELATED FIELD (CS, AI, Software, Data, Engineering, Technical Product Management, Research):** Keep and sharpen ALL relevant technical projects, papers, concrete metrics (dataset sizes, F1, ROC-AUC, accuracy %, ECTS, GPA), and verification/GitHub/conference URLs across up to 2 full pages — NEVER strip real metrics or links!
 3. Set \`interviewPrepTips\` to \`[]\`.
 4. ${getTemplateInstructions(preservedFormat)}
 
