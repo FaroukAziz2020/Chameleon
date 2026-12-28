@@ -479,13 +479,25 @@ export function CvStudioView({
             onChange={(e) => updateSectionParagraph(secIdx, entryIdx, e.target.value)}
             className="w-full rounded border border-cyan-300 p-1.5 text-xs"
           />
+        ) : isEuropass && /Other language\(s\):/i.test(entry.paragraphText) ? (
+          <div className="space-y-1">
+            {entry.paragraphText
+              .replace(/\s*\|\s*(Other language\(s\):)/i, '\n$1')
+              .replace(/(?<!\n)\s+(Other language\(s\):)/i, '\n$1')
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line, li) => (
+                <p key={li} className="text-[12px] leading-[1.48] text-slate-800">
+                  {renderFormattedMetaLine(line, accentColor)}
+                </p>
+              ))}
+          </div>
         ) : (
           <p className="text-[12px] leading-[1.48] text-slate-800 whitespace-pre-line">
             {isEuropass && entry.paragraphText.includes('|') && entry.paragraphText.includes(':')
               ? renderFormattedMetaLine(entry.paragraphText, accentColor)
-              : isEuropass && /Other language\(s\):/i.test(entry.paragraphText)
-                ? entry.paragraphText.replace(/\s*(Other language\(s\):)/i, '\n$1')
-                : entry.paragraphText}
+              : entry.paragraphText}
           </p>
         ))}
       {entry.bullets.length > 0 && (

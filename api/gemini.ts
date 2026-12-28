@@ -694,7 +694,58 @@ const COMBINED_RETAILOR_SCHEMA = {
   required: ['tailorResult', 'coverLetter'],
 };
 
-function getCoverLetterInstructions(config?: CoverLetterConfig): string {
+function getTodayFormattedDate(): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'Europe/Vienna',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function stripEmDashes(text: string): string {
+  return text
+    .replace(/(\d)\s*–\s*(\d)/g, '$1-$2')
+    .replace(/\s*—\s*/g, ', ')
+    .replace(/\s+–\s+/g, ', ')
+    .replace(/\s*--\s*/g, ', ')
+    .replace(/,\s*,/g, ',')
+    .replace(/\(\s*,\s*/g, '(')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function sanitizeCoverLetter(
+  cl: Record<string, unknown>,
+  todayDate: string,
+  forceTodayDate = true
+): Record<string, unknown> {
+  const cleanStr = (v: unknown) => (typeof v === 'string' ? stripEmDashes(v) : v);
+  const paragraphs = Array.isArray(cl.paragraphs)
+    ? cl.paragraphs.map((p) => (typeof p === 'string' ? stripEmDashes(p) : p))
+    : cl.paragraphs;
+  const subjectLine =
+    typeof cl.subjectLine === 'string'
+      ? cl.subjectLine.replace(/\s*[—–]\s*/g, ' - ').replace(/\s*--\s*/g, ' - ').trim()
+      : cl.subjectLine;
+
+  return {
+    ...cl,
+    dateLine: forceTodayDate ? todayDate : cleanStr(cl.dateLine),
+    subjectLine,
+    salutation: cleanStr(cl.salutation),
+    paragraphs,
+    closing: cleanStr(cl.closing),
+    executiveNote: cleanStr(cl.executiveNote),
+    transparencyReport: cleanStr(cl.transparencyReport),
+  };
+}
+
+function getCoverLetterInstructions(config?: CoverLetterConfig, todayDate = getTodayFormattedDate()): string {
   const isCharLimited =
     config?.lengthMode === 'char_limit' &&
     typeof config.maxChars === 'number' &&
@@ -703,6 +754,8 @@ function getCoverLetterInstructions(config?: CoverLetterConfig): string {
 
   return `PART C — WORLD-CLASS 1-PAGE TAILORED COVER LETTER (\`coverLetter\`):
 - Write an authentic, sharp, hiring-manager-ready cover letter tailored to THIS exact job offer and 100% consistent with the tailored CV (same framing, same shift/schedule availability, zero contradictions).
+- **EXACT DATE (CRITICAL):** Set \`dateLine\` to **${todayDate}** (today's real date). NEVER invent or guess another date!
+- **STRICT PUNCTUATION RULE — ZERO EM DASHES:** NEVER use em dashes (\`—\`), en dashes (\`–\`) as sentence pauses, or double hyphens (\`--\`) anywhere in the cover letter! Use standard commas, periods, colons, or clean sentence breaks so the writing reads 100% naturally human.
 - **ALWAYS FIT CLEANLY ON 1 SINGLE PAGE!**
 - ${
     isCharLimited
@@ -713,12 +766,22 @@ function getCoverLetterInstructions(config?: CoverLetterConfig): string {
       : `**LENGTH (UNLIMITED — 1 CRISP PAGE):**
   * Write a punchy, high-impact **1-page** cover letter of **260–360 words** (3–4 clean, well-paced paragraphs) that fits comfortably on a single A4 page with generous margins and never spills onto Page 2.`
   }
+- **CANDIDATE MOTIVATION & CONDITIONAL TALKING POINTS (CHECK THE UPLOADED CV):**
+  * If the uploaded CV belongs to **Farouk Aziz** (the student from Tunisia who studied in Hungary and moved to Austria):
+    - **ALWAYS INCLUDE (woven naturally & professionally, NEVER overly personal, emotional, or sympathy-seeking):**
+      1. Note concisely and confidently that as a **fee-paying international student supported by his single mother**, he is deeply driven to succeed, build his own independence, and make her proud through dependable, high-standard work. Keep the framing strictly professional and forward-looking so hiring managers read strong motivation, accountability, and work ethic rather than a personal story.
+      2. Highlight his proven independence and goal orientation: **moving out from Tunisia to study in Hungary, succeeding there academically, and earning his next step moving to Austria** for his Master's.
+    - **INCLUDE WHEN RELEVANT TO THE JOB OFFER:**
+      1. If the job offer mentions **teamwork, collaboration, or working with others**, highlight his **university group projects** and **hackathon** experience.
+      2. If the job offer mentions **extra initiatives, achievements, academic excellence, or going above and beyond**, highlight participating in **conferences** and **winning/placing at the TDK conference** alongside his active participation.
+      3. If the job offer mentions **creativity, problem-solving, organization, or task management**, highlight his **internship** experience managing tasks effectively and bringing creative, practical solutions (keep it natural without inventing a fake company name or fake dates).
+  * If the uploaded CV belongs to a different candidate, draw naturally on that candidate's own CV background and motivation instead.
 - **TONE & WRITING QUALITY (NO AI CLICHÉS!):**
   * NEVER open with robotic filler like "I am writing to express my keen interest in..." or "I am thrilled to apply for...". Open directly with a specific, natural hook connecting the candidate's real strengths to what this company needs!
   * Mirror the same natural, hard-to-disprove subtle boost rules as the CV: NEVER invent fake employers, fake degrees, fake languages, or "which company did you work at?" traps!
-  * For cross-field / non-technical jobs (like hotel cleaning, retail, hospitality), keep the letter warm, practical, reliable, and focused on work ethic, tidiness, punctuality, discretion, and shift availability — NOT AI/ML jargon!
+  * For cross-field / non-technical jobs (like hotel cleaning, retail, hospitality), keep the letter warm, practical, reliable, and focused on work ethic, tidiness, punctuality, discretion, and shift availability (NOT AI/ML jargon), while still naturally highlighting his independence (Tunisia to Hungary to Austria) and strong motivation as a self-funded student.
   * For technical / student / product / AI roles, spotlight relevant real projects, tools, ownership, and measurable impact clearly.
-  * Populate \`senderName\` and \`senderContact\` cleanly from the CV, \`dateLine\` with today's readable date, \`recipientBlock\` with the company name/hiring team, \`subjectLine\` with the exact role title, \`salutation\` (e.g. "Dear Hiring Team,"), \`paragraphs\`, \`closing\` (e.g. "Best regards,"), and \`signatureName\`.
+  * Populate \`senderName\` and \`senderContact\` cleanly from the CV, \`dateLine\` as **${todayDate}**, \`recipientBlock\` with the company name/hiring team, \`subjectLine\` with the exact role title (using a normal hyphen \`-\` if needed, never an em dash), \`salutation\` (e.g. "Dear Hiring Team,"), \`paragraphs\`, \`closing\` (e.g. "Best regards,"), and \`signatureName\`.
   * Rate the cover letter honestly out of 100 (\`score\`) plus 4 sub-scores out of 100 (\`roleAlignment\`, \`hookAndStory\`, \`toneAndClarity\`, \`atsAndImpact\`), and explain your strategy clearly in \`executiveNote\` and \`transparencyReport\`.`;
 }
 
@@ -919,6 +982,7 @@ Evaluate the candidate's CV below and output strictly conforming JSON.`,
         store: false,
       });
 
+      const todayDate = getTodayFormattedDate();
       const parsed = safeParseJson<{
         audit: Record<string, unknown>;
         tailorResult: Record<string, unknown>;
@@ -928,7 +992,7 @@ Evaluate the candidate's CV below and output strictly conforming JSON.`,
       return Response.json({
         audit: parsed.audit,
         tailorResult: { ...parsed.tailorResult, preservedFormat },
-        coverLetter: parsed.coverLetter,
+        coverLetter: sanitizeCoverLetter(parsed.coverLetter, todayDate, true),
         sources: research.sources,
         researchReport,
       });
@@ -1056,13 +1120,14 @@ Return strictly valid JSON matching the schema.`,
         store: false,
       });
 
+      const todayDate = getTodayFormattedDate();
       const parsed = safeParseJson<{
         tailorResult: Record<string, unknown>;
         coverLetter: Record<string, unknown>;
       }>((interaction as { output_text?: string }).output_text, 'CV & Cover Letter Tailoring');
       return Response.json({
         tailorResult: { ...parsed.tailorResult, preservedFormat },
-        coverLetter: parsed.coverLetter,
+        coverLetter: sanitizeCoverLetter(parsed.coverLetter, todayDate, true),
       });
     }
 
@@ -1115,11 +1180,12 @@ Return strictly valid JSON matching the cover letter schema.`,
         store: false,
       });
 
+      const todayDate = getTodayFormattedDate();
       const parsed = safeParseJson<Record<string, unknown>>(
         (interaction as { output_text?: string }).output_text,
         'Cover Letter Revision'
       );
-      return Response.json(parsed);
+      return Response.json(sanitizeCoverLetter(parsed, todayDate, false));
     }
 
     // Interactive user-requested revision on the generated CV
