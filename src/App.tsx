@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import type {
   CitationSource,
+  CoverLetterConfig,
+  CoverLetterResult,
   FitAuditResult,
   TailorMode,
   TailorResult,
@@ -15,6 +17,7 @@ import type {
 import {
   analyzeAndTailorCv,
   formatGeminiError,
+  reviseCoverLetter,
   reviseTailoredCv,
   tailorCv,
 } from './services/geminiService';
@@ -32,11 +35,15 @@ export default function App() {
   const [jobOffer, setJobOffer] = useState('');
   const [roleHint, setRoleHint] = useState('');
   const [companyHint, setCompanyHint] = useState('');
+  const [coverLetterConfig, setCoverLetterConfig] = useState<CoverLetterConfig>({
+    lengthMode: 'unlimited',
+  });
 
   const [researchReport, setResearchReport] = useState('');
   const [sources, setSources] = useState<CitationSource[]>([]);
   const [audit, setAudit] = useState<FitAuditResult | null>(null);
   const [tailorResult, setTailorResult] = useState<TailorResult | null>(null);
+  const [coverLetter, setCoverLetter] = useState<CoverLetterResult | null>(null);
 
   const [gapAnswers, setGapAnswers] = useState<Record<string, string>>({});
   const [generalAchievementNote, setGeneralAchievementNote] = useState('');
@@ -50,14 +57,16 @@ export default function App() {
     setGeneralAchievementNote('');
     setEvidenceFiles([]);
     setTailorResult(null);
+    setCoverLetter(null);
 
     try {
       setStatusMessage(
-        'Analyzing the job offer, rating your CV out of 100, and tailoring inside your original template...'
+        'Analyzing the job offer, rating out of 100, tailoring your CV inside your original template, and writing your 1-page cover letter...'
       );
       const {
         audit: fitAudit,
         tailorResult: tailored,
+        coverLetter: generatedCoverLetter,
         sources: foundSources,
         researchReport: report,
       } = await analyzeAndTailorCv({
@@ -65,12 +74,14 @@ export default function App() {
         jobOffer,
         roleHint,
         companyHint,
+        coverLetterConfig,
       });
 
       setResearchReport(report ?? '');
       setSources(foundSources ?? []);
       setAudit(fitAudit);
       setTailorResult(fitAudit.shouldLeaveAsIs ? null : tailored);
+      setCoverLetter(generatedCoverLetter ?? null);
       setStage('result');
     } catch (err) {
       setErrorMsg(formatGeminiError(err));
@@ -84,12 +95,12 @@ export default function App() {
     setStage('working');
     setStatusMessage(
       mode === 'evidence_enriched'
-        ? 'Updating your CV with your details inside your original template...'
-        : 'Applying refinements inside your original CV template...'
+        ? 'Updating your CV & cover letter with your details...'
+        : 'Applying refinements to your CV & cover letter...'
     );
 
     try {
-      const tailored = await tailorCv({
+      const { tailorResult: tailored, coverLetter: updatedCoverLetter } = await tailorCv({
         cvAttachment,
         jobOffer,
         researchReport,
@@ -98,8 +109,10 @@ export default function App() {
         gapAnswers,
         generalAchievementNote,
         evidenceFiles,
+        coverLetterConfig,
       });
       setTailorResult(tailored);
+      setCoverLetter(updatedCoverLetter ?? coverLetter);
       setStage('result');
     } catch (err) {
       setErrorMsg(formatGeminiError(err));
@@ -122,6 +135,27 @@ export default function App() {
         changeRequest: changeRequest.trim(),
       });
       setTailorResult(revised);
+      setStage('result');
+    } catch (err) {
+      setErrorMsg(formatGeminiError(err));
+      setStage('result');
+    }
+  };
+
+  const handleReviseCoverLetter = async (changeRequest: string) => {
+    if (!coverLetter || !changeRequest.trim()) return;
+    setErrorMsg(null);
+    setStage('working');
+    setStatusMessage('Applying your requested changes to your 1-page cover letter...');
+
+    try {
+      const revised = await reviseCoverLetter({
+        jobOffer,
+        currentCoverLetter: coverLetter,
+        changeRequest: changeRequest.trim(),
+        coverLetterConfig,
+      });
+      setCoverLetter(revised);
       setStage('result');
     } catch (err) {
       setErrorMsg(formatGeminiError(err));
@@ -155,7 +189,7 @@ export default function App() {
             aria-label="Workflow steps"
             className="hidden sm:flex items-center gap-2 text-xs font-semibold"
           >
-            {['1. CV & Offer', '2. CV & Rating'].map((label, idx) => {
+            {['1. CV & Offer', '2. CV, Cover Letter & Rating'].map((label, idx) => {
               const active = idx === currentStepIndex;
               const done = idx < currentStepIndex;
               return (
@@ -210,6 +244,8 @@ export default function App() {
             setRoleHint={setRoleHint}
             companyHint={companyHint}
             setCompanyHint={setCompanyHint}
+            coverLetterConfig={coverLetterConfig}
+            setCoverLetterConfig={setCoverLetterConfig}
             onStartTailor={() => void handleStartTailor()}
           />
         )}
@@ -224,7 +260,7 @@ export default function App() {
             </div>
             <div className="space-y-2">
               <h2 className="font-editorial text-4xl text-slate-950">
-                Tailoring &amp; Rating Your CV...
+                Tailoring Your CV &amp; Cover Letter...
               </h2>
               <p className="text-sm text-slate-700 leading-relaxed">{statusMessage}</p>
             </div>
@@ -241,6 +277,8 @@ export default function App() {
             sources={sources}
             cvAttachment={cvAttachment}
             result={tailorResult}
+            coverLetter={coverLetter}
+            coverLetterConfig={coverLetterConfig}
             gapAnswers={gapAnswers}
             setGapAnswers={setGapAnswers}
             generalAchievementNote={generalAchievementNote}
@@ -248,11 +286,14 @@ export default function App() {
             evidenceFiles={evidenceFiles}
             setEvidenceFiles={setEvidenceFiles}
             onUpdateResult={setTailorResult}
+            onUpdateCoverLetter={setCoverLetter}
             onRetailor={(mode) => void handleRetailor(mode)}
             onRevise={(req) => void handleReviseCv(req)}
+            onReviseCoverLetter={(req) => void handleReviseCoverLetter(req)}
             onStartNew={() => {
               setAudit(null);
               setTailorResult(null);
+              setCoverLetter(null);
               setStage('input');
             }}
           />
@@ -260,7 +301,7 @@ export default function App() {
       </main>
 
       <footer className="no-print border-t border-slate-900/10 py-5 text-center text-xs font-medium text-slate-600">
-        Chameleon — Original CV template preserved • Stateless &amp; private (zero history saved)
+        Chameleon — CV &amp; Cover Letter tailored to any offer • Original CV template preserved • Stateless &amp; private
       </footer>
     </div>
   );

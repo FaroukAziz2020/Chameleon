@@ -13,8 +13,10 @@ import {
   ExternalLink,
   FileDown,
   FilePlus2,
+  FileText,
   Globe,
   LayoutTemplate,
+  Mail,
   Printer,
   ShieldCheck,
   Sparkles,
@@ -23,6 +25,8 @@ import {
 } from 'lucide-react';
 import type {
   CitationSource,
+  CoverLetterConfig,
+  CoverLetterResult,
   DocxReplacement,
   FitAuditResult,
   TailorMode,
@@ -30,8 +34,12 @@ import type {
   UploadedAttachment,
 } from '../types';
 import {
+  coverLetterBodyText,
+  coverLetterToPlainText,
+  downloadCoverLetterDocx,
   downloadReplicaDocx,
   downloadTextFile,
+  getCoverLetterBodyCharCount,
   sectionsToPlainText,
 } from '../utils/cvExporter';
 import { patchDocxInPlace, triggerBlobDownload } from '../utils/docxTemplatePatcher';
@@ -42,6 +50,8 @@ interface CvStudioViewProps {
   sources: CitationSource[];
   cvAttachment: UploadedAttachment | null;
   result: TailorResult | null;
+  coverLetter: CoverLetterResult | null;
+  coverLetterConfig: CoverLetterConfig;
   gapAnswers: Record<string, string>;
   setGapAnswers: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   generalAchievementNote: string;
@@ -49,8 +59,10 @@ interface CvStudioViewProps {
   evidenceFiles: UploadedAttachment[];
   setEvidenceFiles: React.Dispatch<React.SetStateAction<UploadedAttachment[]>>;
   onUpdateResult: (next: TailorResult) => void;
+  onUpdateCoverLetter: (next: CoverLetterResult) => void;
   onRetailor: (mode: TailorMode) => void;
   onRevise: (changeRequest: string) => void;
+  onReviseCoverLetter: (changeRequest: string) => void;
   onStartNew: () => void;
 }
 
@@ -168,6 +180,8 @@ export function CvStudioView({
   sources,
   cvAttachment,
   result,
+  coverLetter,
+  coverLetterConfig,
   gapAnswers,
   setGapAnswers,
   generalAchievementNote,
@@ -175,13 +189,18 @@ export function CvStudioView({
   evidenceFiles,
   setEvidenceFiles,
   onUpdateResult,
+  onUpdateCoverLetter,
   onRetailor,
   onRevise,
+  onReviseCoverLetter,
   onStartNew,
 }: CvStudioViewProps) {
+  const [activeDocTab, setActiveDocTab] = useState<'cv' | 'cover_letter'>('cv');
   const [editMode, setEditMode] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedCoverLetter, setCopiedCoverLetter] = useState(false);
   const [downloadingDocx, setDownloadingDocx] = useState(false);
+  const [downloadingClDocx, setDownloadingClDocx] = useState(false);
   const [patchedDocxBlob, setPatchedDocxBlob] = useState<Blob | null>(null);
   const [patchedDocxHtml, setPatchedDocxHtml] = useState<string>('');
   const [patchedCount, setPatchedCount] = useState<number>(0);
@@ -189,6 +208,8 @@ export function CvStudioView({
   const [boostOpen, setBoostOpen] = useState(false);
   const [changeOpen, setChangeOpen] = useState(false);
   const [changeRequestText, setChangeRequestText] = useState('');
+  const [clChangeOpen, setClChangeOpen] = useState(false);
+  const [clChangeRequestText, setClChangeRequestText] = useState('');
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const evidenceInputRef = useRef<HTMLInputElement>(null);
 
@@ -308,17 +329,54 @@ export function CvStudioView({
     downloadTextFile(sectionsToPlainText(result), `CV.${ext}`, mime);
   };
 
-  const handlePrintPdf = () => {
+  const handlePrintPdf = (target: 'cv' | 'cover_letter' = 'cv') => {
     const prevTitle = document.title;
-    document.title = 'CV';
+    document.title = target === 'cover_letter' ? 'Cover_Letter' : 'CV';
+    document.body.dataset.printTarget = target;
     const restore = () => {
       document.title = prevTitle;
+      delete document.body.dataset.printTarget;
       window.removeEventListener('afterprint', restore);
     };
     window.addEventListener('afterprint', restore);
     window.print();
     setTimeout(restore, 2000);
   };
+
+  const handleCopyCoverLetterText = async () => {
+    if (!coverLetter) return;
+    const text =
+      coverLetterConfig.lengthMode === 'char_limit'
+        ? coverLetterBodyText(coverLetter)
+        : coverLetterToPlainText(coverLetter, true);
+    await navigator.clipboard.writeText(text);
+    setCopiedCoverLetter(true);
+    setTimeout(() => setCopiedCoverLetter(false), 2000);
+  };
+
+  const handleDownloadCoverLetterTxt = () => {
+    if (!coverLetter) return;
+    downloadTextFile(
+      coverLetterToPlainText(coverLetter, true),
+      'Cover_Letter.txt',
+      'text/plain;charset=utf-8'
+    );
+  };
+
+  const handleDownloadCoverLetterDocx = async () => {
+    if (!coverLetter) return;
+    setDownloadingClDocx(true);
+    try {
+      await downloadCoverLetterDocx(coverLetter, tpl, 'Cover_Letter');
+    } finally {
+      setDownloadingClDocx(false);
+    }
+  };
+
+  const clBodyCharCount = coverLetter ? getCoverLetterBodyCharCount(coverLetter) : 0;
+  const clMaxChars =
+    coverLetterConfig.lengthMode === 'char_limit' ? coverLetterConfig.maxChars : undefined;
+  const clWithinLimit = !clMaxChars || clBodyCharCount <= clMaxChars;
 
   const updateDocxReplacement = (idx: number, nextNewText: string) => {
     if (!result) return;
@@ -558,20 +616,84 @@ export function CvStudioView({
     { label: 'Role Benchmark', prev: audit.subScores.roleBenchmarkFit, next: currentSubScores.roleBenchmarkFit, bar: 'from-fuchsia-400 to-amber-500' },
   ];
 
+  const clSubScoreMeta = coverLetter
+    ? [
+        { label: 'Role Alignment', val: coverLetter.subScores.roleAlignment, bar: 'from-emerald-400 to-teal-500' },
+        { label: 'Hook & Story', val: coverLetter.subScores.hookAndStory, bar: 'from-cyan-400 to-sky-500' },
+        { label: 'Tone & Clarity', val: coverLetter.subScores.toneAndClarity, bar: 'from-violet-400 to-indigo-500' },
+        { label: 'ATS & Impact', val: coverLetter.subScores.atsAndImpact, bar: 'from-fuchsia-400 to-amber-500' },
+      ]
+    : [];
+
   return (
     <div className="space-y-6 pb-10 print-block-flow">
-      {/* Top Action Bar */}
+      {/* Top Action Bar + Document Switcher */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onStartNew}
-          className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-950 transition"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          New CV / Job Offer
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={onStartNew}
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-950 transition"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            New CV &amp; Offer
+          </button>
 
-        {result && (
+          {coverLetter && (
+            <div className="inline-flex rounded-2xl border border-violet-200/80 bg-white/90 p-1 shadow-xs backdrop-blur-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDocTab('cv');
+                  setEditMode(false);
+                }}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                  activeDocTab === 'cv'
+                    ? 'chameleon-gradient text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-950'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Tailored CV
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-code ${
+                    activeDocTab === 'cv'
+                      ? 'bg-white/25 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {currentScore}/100
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDocTab('cover_letter');
+                  setEditMode(false);
+                }}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                  activeDocTab === 'cover_letter'
+                    ? 'chameleon-gradient text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-950'
+                }`}
+              >
+                <Mail className="h-3.5 w-3.5" />
+                Cover Letter
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-code ${
+                    activeDocTab === 'cover_letter'
+                      ? 'bg-white/25 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {coverLetter.score}/100
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {activeDocTab === 'cv' && result && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -623,7 +745,7 @@ export function CvStudioView({
             {!isLatexInPlace && (
               <button
                 type="button"
-                onClick={handlePrintPdf}
+                onClick={() => handlePrintPdf('cv')}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
                   isDocxInPlace
                     ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -636,9 +758,399 @@ export function CvStudioView({
             )}
           </div>
         )}
+
+        {activeDocTab === 'cover_letter' && coverLetter && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                editMode
+                  ? 'border-violet-500 bg-violet-50 text-violet-900'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              {editMode ? 'Editing On' : 'Quick Edit'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopyCoverLetterText()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+            >
+              {copiedCoverLetter ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copiedCoverLetter ? 'Copied!' : 'Copy Text'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadCoverLetterTxt}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download .TXT
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadCoverLetterDocx()}
+              disabled={downloadingClDocx}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 transition"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              {downloadingClDocx ? 'Building...' : 'Download .DOCX'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePrintPdf('cover_letter')}
+              className="inline-flex items-center gap-1.5 rounded-xl chameleon-gradient px-4 py-2 text-xs font-semibold text-white shadow-md hover:brightness-105 transition"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Save Cover Letter (PDF)
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Vibrant 100-Point Fit Rating Card */}
+      {activeDocTab === 'cover_letter' && coverLetter ? (
+        <>
+          {/* 100-Point Cover Letter Rating Card */}
+          <section className="no-print rounded-3xl border border-cyan-200/80 bg-white/95 backdrop-blur-sm p-6 chameleon-paper space-y-5">
+            <div className="flex flex-col md:flex-row items-start md:items-center gap-6">
+              <ChameleonScoreRing score={coverLetter.score} label="Letter Rating" />
+              <div className="flex-1 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-900">
+                    <Mail className="h-3.5 w-3.5 text-fuchsia-600" />
+                    1-Page Cover Letter
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-code font-bold ${
+                      clWithinLimit
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-amber-300 bg-amber-50 text-amber-950'
+                    }`}
+                  >
+                    {clMaxChars
+                      ? `${clBodyCharCount.toLocaleString()} / ${clMaxChars.toLocaleString()} chars`
+                      : `${clBodyCharCount.toLocaleString()} chars • Unlimited (1 Page)`}
+                  </span>
+                </div>
+                <h2 className="font-editorial text-3xl text-slate-950">
+                  {audit.roleTitle}
+                  {audit.companyName ? ` — ${audit.companyName}` : ''}
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  {coverLetter.executiveNote}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 border-t border-slate-100 pt-4">
+              {clSubScoreMeta.map((m) => (
+                <div key={m.label} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-700">{m.label}</span>
+                    <span className="font-code font-bold text-slate-900">{m.val}/100</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full bg-gradient-to-r ${m.bar} transition-all duration-700`}
+                      style={{ width: `${Math.max(0, Math.min(100, m.val))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Cover Letter Preview + Sidebar */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start print-block-flow">
+            <div className="xl:col-span-7 print-block-flow">
+              <article
+                id="printable-cover-letter"
+                className={`rounded-3xl border border-slate-200 bg-white overflow-hidden chameleon-paper ${fontClass}`}
+              >
+                <div className="cover-letter-print-body px-8 sm:px-11 py-8 sm:py-10 space-y-5">
+                  {/* Sender Header matching CV colors */}
+                  <header
+                    className="pb-3.5"
+                    style={{ borderBottom: `2px solid ${accentColor}` }}
+                  >
+                    {editMode ? (
+                      <div className="space-y-2">
+                        <input
+                          value={coverLetter.senderName}
+                          onChange={(e) =>
+                            onUpdateCoverLetter({ ...coverLetter, senderName: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-violet-300 px-2.5 py-1 text-xl font-bold text-slate-900"
+                        />
+                        <input
+                          value={coverLetter.senderContact}
+                          onChange={(e) =>
+                            onUpdateCoverLetter({ ...coverLetter, senderContact: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-violet-300 px-2.5 py-1 text-xs text-slate-700"
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <h1
+                          className="text-2xl font-bold tracking-tight"
+                          style={{ color: primaryColor }}
+                        >
+                          {coverLetter.senderName}
+                        </h1>
+                        {coverLetter.senderContact && (
+                          <p className="text-[11.5px] text-slate-600 mt-1 leading-relaxed">
+                            {coverLetter.senderContact}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </header>
+
+                  {/* Date & Recipient */}
+                  <div className="space-y-1 text-[12px] text-slate-600">
+                    {editMode ? (
+                      <div className="space-y-2">
+                        <input
+                          value={coverLetter.dateLine}
+                          onChange={(e) =>
+                            onUpdateCoverLetter({ ...coverLetter, dateLine: e.target.value })
+                          }
+                          className="w-full rounded border border-cyan-300 px-2 py-1 text-xs"
+                        />
+                        <textarea
+                          rows={2}
+                          value={coverLetter.recipientBlock}
+                          onChange={(e) =>
+                            onUpdateCoverLetter({ ...coverLetter, recipientBlock: e.target.value })
+                          }
+                          className="w-full rounded border border-cyan-300 px-2 py-1 text-xs"
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        {coverLetter.dateLine && <p>{coverLetter.dateLine}</p>}
+                        {coverLetter.recipientBlock && (
+                          <p className="whitespace-pre-line font-medium text-slate-800 pt-1">
+                            {coverLetter.recipientBlock}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* Subject Line */}
+                  {coverLetter.subjectLine && (
+                    <div>
+                      {editMode ? (
+                        <input
+                          value={coverLetter.subjectLine}
+                          onChange={(e) =>
+                            onUpdateCoverLetter({ ...coverLetter, subjectLine: e.target.value })
+                          }
+                          className="w-full rounded border border-cyan-300 px-2 py-1 text-sm font-bold text-slate-900"
+                        />
+                      ) : (
+                        <p className="text-[13px] font-bold" style={{ color: primaryColor }}>
+                          {coverLetter.subjectLine}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Body: Salutation + Paragraphs + Closing */}
+                  <div className="space-y-3.5 text-[12.5px] leading-[1.6] text-slate-800">
+                    {editMode ? (
+                      <>
+                        <input
+                          value={coverLetter.salutation}
+                          onChange={(e) =>
+                            onUpdateCoverLetter({ ...coverLetter, salutation: e.target.value })
+                          }
+                          className="w-full rounded border border-cyan-300 px-2 py-1 text-xs font-medium"
+                        />
+                        {coverLetter.paragraphs.map((para, pIdx) => (
+                          <textarea
+                            key={pIdx}
+                            rows={4}
+                            value={para}
+                            onChange={(e) =>
+                              onUpdateCoverLetter({
+                                ...coverLetter,
+                                paragraphs: coverLetter.paragraphs.map((p, i) =>
+                                  i === pIdx ? e.target.value : p
+                                ),
+                              })
+                            }
+                            className="w-full rounded border border-cyan-300 p-2 text-xs leading-relaxed"
+                          />
+                        ))}
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            value={coverLetter.closing}
+                            onChange={(e) =>
+                              onUpdateCoverLetter({ ...coverLetter, closing: e.target.value })
+                            }
+                            className="w-full rounded border border-cyan-300 px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={coverLetter.signatureName}
+                            onChange={(e) =>
+                              onUpdateCoverLetter({ ...coverLetter, signatureName: e.target.value })
+                            }
+                            className="w-full rounded border border-cyan-300 px-2 py-1 text-xs font-bold"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {coverLetter.salutation && <p>{coverLetter.salutation}</p>}
+                        {coverLetter.paragraphs.map((para, pIdx) => (
+                          <p key={pIdx}>{para}</p>
+                        ))}
+                        <div className="pt-2 space-y-1">
+                          {coverLetter.closing && <p>{coverLetter.closing}</p>}
+                          {coverLetter.signatureName && (
+                            <p className="font-bold text-[13px]" style={{ color: primaryColor }}>
+                              {coverLetter.signatureName}
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <aside className="no-print xl:col-span-5 space-y-5">
+              {coverLetter.keyAnglesHighlighted.length > 0 && (
+                <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900">Key Angles Highlighted</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {coverLetter.keyAnglesHighlighted.map((ang, idx) => {
+                      const chipColors = [
+                        'bg-emerald-50 border-emerald-200 text-emerald-900',
+                        'bg-cyan-50 border-cyan-200 text-cyan-900',
+                        'bg-violet-50 border-violet-200 text-violet-900',
+                        'bg-fuchsia-50 border-fuchsia-200 text-fuchsia-900',
+                        'bg-amber-50 border-amber-200 text-amber-900',
+                      ];
+                      return (
+                        <span
+                          key={idx}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                            chipColors[idx % chipColors.length]
+                          }`}
+                        >
+                          {ang}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-3xl border border-amber-300/90 bg-amber-50/80 p-5 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="text-sm font-bold text-amber-950 flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-amber-700" />
+                    Cover Letter Notes &amp; Review
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setClChangeOpen((o) => !o)}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-400/70 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-100/70 transition"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    {clChangeOpen ? 'Close' : 'Change'}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-800/90 leading-relaxed">
+                  {coverLetter.transparencyReport}
+                </p>
+
+                {clChangeOpen && (
+                  <div className="pt-2 border-t border-amber-300/50 space-y-2.5">
+                    <label
+                      htmlFor="cl-change-request"
+                      className="block text-xs font-bold text-slate-900"
+                    >
+                      What do you want to change?
+                    </label>
+                    <textarea
+                      id="cl-change-request"
+                      rows={3}
+                      value={clChangeRequestText}
+                      onChange={(e) => setClChangeRequestText(e.target.value)}
+                      placeholder="e.g. Make it more concise, write it in German, emphasize my Python experience, or mention my car commute to Graz..."
+                      className="w-full rounded-xl border border-amber-300 bg-white p-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/15"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={!clChangeRequestText.trim()}
+                        onClick={() => {
+                          const req = clChangeRequestText.trim();
+                          if (!req) return;
+                          setClChangeOpen(false);
+                          setClChangeRequestText('');
+                          onReviseCoverLetter(req);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl chameleon-gradient px-4 py-2 text-xs font-bold text-white shadow-sm hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed transition"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-yellow-100" />
+                        Apply Changes
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Live Web Research Summary & Sources */}
+              <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-5 chameleon-paper space-y-3">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Globe className="h-4 w-4 text-cyan-600" />
+                  Live Research Takeaways
+                </h3>
+                <ul className="space-y-1.5 text-xs text-slate-700 leading-relaxed">
+                  {audit.redditAndWebTakeaways.slice(0, 4).map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-cyan-500 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+                {sources.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+                    {sources.slice(0, 8).map((s, idx) => (
+                      <a
+                        key={idx}
+                        href={s.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-violet-300 hover:text-violet-900 max-w-full truncate"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-violet-500 shrink-0" />
+                        <span className="truncate">{s.title}</span>
+                        <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </aside>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Vibrant 100-Point CV Fit Rating Card */}
       <section className="no-print rounded-3xl border border-violet-200/70 bg-white/95 backdrop-blur-sm p-6 chameleon-paper space-y-5">
         <div className="flex flex-col md:flex-row items-start md:items-center gap-6">
           <ChameleonScoreRing
@@ -1399,6 +1911,8 @@ export function CvStudioView({
             </ul>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

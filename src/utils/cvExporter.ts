@@ -8,7 +8,39 @@ import {
   TabStopType,
   TextRun,
 } from 'docx';
-import type { DetectedTemplateProfile, TailorResult } from '../types';
+import type { CoverLetterResult, DetectedTemplateProfile, TailorResult } from '../types';
+
+export function coverLetterBodyText(cl: CoverLetterResult): string {
+  const parts: string[] = [];
+  if (cl.salutation?.trim()) parts.push(cl.salutation.trim());
+  for (const p of cl.paragraphs ?? []) {
+    if (p.trim()) parts.push(p.trim());
+  }
+  const signOff = [cl.closing?.trim(), cl.signatureName?.trim()].filter(Boolean).join('\n');
+  if (signOff) parts.push(signOff);
+  return parts.join('\n\n');
+}
+
+export function coverLetterToPlainText(cl: CoverLetterResult, includeHeader = true): string {
+  if (!includeHeader) return coverLetterBodyText(cl);
+  const lines: string[] = [];
+  if (cl.senderName?.trim()) lines.push(cl.senderName.trim());
+  if (cl.senderContact?.trim()) lines.push(cl.senderContact.trim());
+  if (lines.length) lines.push('');
+  if (cl.dateLine?.trim()) lines.push(cl.dateLine.trim());
+  if (cl.recipientBlock?.trim()) lines.push(cl.recipientBlock.trim());
+  if (cl.subjectLine?.trim()) {
+    lines.push('');
+    lines.push(`Subject: ${cl.subjectLine.trim()}`);
+  }
+  lines.push('');
+  lines.push(coverLetterBodyText(cl));
+  return lines.join('\n').trim();
+}
+
+export function getCoverLetterBodyCharCount(cl: CoverLetterResult): number {
+  return coverLetterBodyText(cl).length;
+}
 
 export function sectionsToPlainText(result: TailorResult): string {
   if (result.preservedRawText.trim()) {
@@ -303,6 +335,198 @@ export async function downloadReplicaDocx(
 
   const blob = await Packer.toBlob(doc);
   const safeName = baseName.replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '') || 'Chameleon_CV';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}.docx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadCoverLetterDocx(
+  cl: CoverLetterResult,
+  template: DetectedTemplateProfile,
+  baseName = 'Cover_Letter'
+): Promise<void> {
+  const primaryHex = cleanHex(template.primaryColorHex, '111827');
+  const accentHex = cleanHex(template.accentColorHex, '0F766E');
+  const font = template.fontFamily === 'serif' ? 'Georgia' : template.fontFamily === 'mono' ? 'Consolas' : 'Calibri';
+
+  const children: Paragraph[] = [];
+
+  if (cl.senderName) {
+    children.push(
+      new Paragraph({
+        spacing: { after: 40 },
+        children: [
+          new TextRun({
+            text: cl.senderName,
+            bold: true,
+            size: 30,
+            font,
+            color: primaryHex,
+          }),
+        ],
+      })
+    );
+  }
+
+  if (cl.senderContact) {
+    children.push(
+      new Paragraph({
+        spacing: { after: 160 },
+        border: {
+          bottom: {
+            color: accentHex,
+            space: 4,
+            style: BorderStyle.SINGLE,
+            size: 8,
+          },
+        },
+        children: [
+          new TextRun({
+            text: cl.senderContact,
+            size: 18,
+            font,
+            color: '4B5563',
+          }),
+        ],
+      })
+    );
+  }
+
+  if (cl.dateLine) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 120, after: 80 },
+        children: [
+          new TextRun({
+            text: cl.dateLine,
+            size: 19,
+            font,
+            color: '4B5563',
+          }),
+        ],
+      })
+    );
+  }
+
+  if (cl.recipientBlock) {
+    for (const line of cl.recipientBlock.split('\n').map((l) => l.trim()).filter(Boolean)) {
+      children.push(
+        new Paragraph({
+          spacing: { after: 20 },
+          children: [
+            new TextRun({
+              text: line,
+              size: 20,
+              font,
+              color: '1F2937',
+            }),
+          ],
+        })
+      );
+    }
+  }
+
+  if (cl.subjectLine) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 160, after: 140 },
+        children: [
+          new TextRun({
+            text: cl.subjectLine,
+            bold: true,
+            size: 21,
+            font,
+            color: primaryHex,
+          }),
+        ],
+      })
+    );
+  }
+
+  if (cl.salutation) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 60, after: 120 },
+        children: [
+          new TextRun({
+            text: cl.salutation,
+            size: 21,
+            font,
+            color: '111827',
+          }),
+        ],
+      })
+    );
+  }
+
+  for (const para of cl.paragraphs) {
+    if (!para.trim()) continue;
+    children.push(
+      new Paragraph({
+        spacing: { after: 140, line: 276 },
+        children: [
+          new TextRun({
+            text: para.trim(),
+            size: 21,
+            font,
+            color: '1F2937',
+          }),
+        ],
+      })
+    );
+  }
+
+  if (cl.closing) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 120, after: 60 },
+        children: [
+          new TextRun({
+            text: cl.closing,
+            size: 21,
+            font,
+            color: '1F2937',
+          }),
+        ],
+      })
+    );
+  }
+
+  if (cl.signatureName) {
+    children.push(
+      new Paragraph({
+        spacing: { after: 40 },
+        children: [
+          new TextRun({
+            text: cl.signatureName,
+            bold: true,
+            size: 21,
+            font,
+            color: primaryHex,
+          }),
+        ],
+      })
+    );
+  }
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: { margin: { top: 900, right: 900, bottom: 900, left: 900 } },
+        },
+        children,
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const safeName = baseName.replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '') || 'Cover_Letter';
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

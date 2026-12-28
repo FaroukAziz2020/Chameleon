@@ -121,7 +121,8 @@
     display: none !important;
   }
 
-  #printable-cv {
+  #printable-cv,
+  #printable-cover-letter {
     display: block !important;
     box-shadow: none !important;
     border: none !important;
@@ -131,6 +132,20 @@
     max-width: none !important;
     width: 100% !important;
     background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  body[data-print-target="cover_letter"] #printable-cv {
+    display: none !important;
+  }
+
+  body[data-print-target="cv"] #printable-cover-letter {
+    display: none !important;
+  }
+
+  .cover-letter-print-body {
+    display: block !important;
+    padding: 14mm 16mm !important;
     overflow: visible !important;
   }
 

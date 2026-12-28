@@ -35,6 +35,11 @@ interface CitationSource {
   isReddit: boolean;
 }
 
+interface CoverLetterConfig {
+  lengthMode: 'unlimited' | 'char_limit';
+  maxChars?: number;
+}
+
 type InputBlock =
   | { type: 'text'; text: string }
   | { type: 'document'; data: string; mime_type: string }
@@ -77,6 +82,37 @@ function isQuotaOrRateError(err: unknown): boolean {
   );
 }
 
+function isTimeoutOrTransientError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('abort') ||
+    msg.includes('503') ||
+    msg.includes('502') ||
+    msg.includes('unavailable') ||
+    msg.includes('network')
+  );
+}
+
+function withHardTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -90,17 +126,28 @@ async function createInteractionWithResilience(
 
   for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
     const model = modelsToTry[mIdx];
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const perAttemptMs = mIdx === 0 ? 75_000 : 65_000;
+    const maxAttempts = mIdx === 0 ? 2 : 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        const interaction = await ai.interactions.create({
-          generation_config: { thinking_level: 'low' },
-          ...params,
-          model,
-        } as Parameters<typeof ai.interactions.create>[0]);
+        const interaction = await withHardTimeout(
+          ai.interactions.create({
+            generation_config: { thinking_level: 'low' },
+            ...params,
+            model,
+          } as Parameters<typeof ai.interactions.create>[0]),
+          perAttemptMs,
+          `Gemini (${model})`
+        );
         return { interaction, modelUsed: model };
       } catch (err) {
         lastErr = err;
         console.error(`[Chameleon] Gemini call failed (model=${model}, attempt=${attempt + 1}):`, err);
+        if (isTimeoutOrTransientError(err)) {
+          // Immediately fail over to the faster fallback model instead of stalling
+          break;
+        }
         if (isQuotaOrRateError(err)) {
           if (attempt === 0) {
             await sleep(1800);
@@ -246,9 +293,9 @@ async function resolveJobOfferText(rawJobOffer: string): Promise<string> {
 
   // If the user pasted a job URL (alone or with short notes), fetch the posting text server-side
   if (trimmed.length < 400) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7000);
       const res = await fetch(urlMatch[0], {
         signal: controller.signal,
         headers: {
@@ -258,9 +305,8 @@ async function resolveJobOfferText(rawJobOffer: string): Promise<string> {
           'Accept-Language': 'en-US,en;q=0.9,de;q=0.8',
         },
       });
-      clearTimeout(timer);
       if (res.ok) {
-        const html = await res.text();
+        const html = (await withHardTimeout(res.text(), 5000, 'Job URL body read')).slice(0, 250_000);
         const cleaned = html
           .replace(/<script[\s\S]*?<\/script>/gi, ' ')
           .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -287,11 +333,13 @@ async function resolveJobOfferText(rawJobOffer: string): Promise<string> {
       }
     } catch {
       // Handled below
+    } finally {
+      clearTimeout(timer);
     }
 
     if (isBareUrlOnly) {
       throw new Error(
-        'Could not read that job link directly (the site may require login or block automated access). Please copy & paste the job description text instead so your CV stays accurate.'
+        'Could not read that job link directly (the site may require login, JavaScript rendering, or block automated access). Please copy & paste the job description text instead so your CV & cover letter stay accurate.'
       );
     }
   }
@@ -582,14 +630,97 @@ const TAILOR_RESULT_SCHEMA = {
   ],
 };
 
+const COVER_LETTER_SCHEMA = {
+  type: 'object',
+  properties: {
+    score: { type: 'integer' },
+    subScores: {
+      type: 'object',
+      properties: {
+        roleAlignment: { type: 'integer' },
+        hookAndStory: { type: 'integer' },
+        toneAndClarity: { type: 'integer' },
+        atsAndImpact: { type: 'integer' },
+      },
+      required: ['roleAlignment', 'hookAndStory', 'toneAndClarity', 'atsAndImpact'],
+    },
+    executiveNote: { type: 'string' },
+    transparencyReport: { type: 'string' },
+    keyAnglesHighlighted: { type: 'array', items: { type: 'string' } },
+    senderName: { type: 'string' },
+    senderContact: { type: 'string' },
+    dateLine: { type: 'string' },
+    recipientBlock: { type: 'string' },
+    subjectLine: { type: 'string' },
+    salutation: { type: 'string' },
+    paragraphs: { type: 'array', items: { type: 'string' } },
+    closing: { type: 'string' },
+    signatureName: { type: 'string' },
+  },
+  required: [
+    'score',
+    'subScores',
+    'executiveNote',
+    'transparencyReport',
+    'keyAnglesHighlighted',
+    'senderName',
+    'senderContact',
+    'dateLine',
+    'recipientBlock',
+    'subjectLine',
+    'salutation',
+    'paragraphs',
+    'closing',
+    'signatureName',
+  ],
+};
+
 const COMBINED_ANALYZE_AND_TAILOR_SCHEMA = {
   type: 'object',
   properties: {
     audit: FIT_AUDIT_SCHEMA,
     tailorResult: TAILOR_RESULT_SCHEMA,
+    coverLetter: COVER_LETTER_SCHEMA,
   },
-  required: ['audit', 'tailorResult'],
+  required: ['audit', 'tailorResult', 'coverLetter'],
 };
+
+const COMBINED_RETAILOR_SCHEMA = {
+  type: 'object',
+  properties: {
+    tailorResult: TAILOR_RESULT_SCHEMA,
+    coverLetter: COVER_LETTER_SCHEMA,
+  },
+  required: ['tailorResult', 'coverLetter'],
+};
+
+function getCoverLetterInstructions(config?: CoverLetterConfig): string {
+  const isCharLimited =
+    config?.lengthMode === 'char_limit' &&
+    typeof config.maxChars === 'number' &&
+    config.maxChars >= 150;
+  const maxChars = isCharLimited ? Math.min(20000, Math.max(150, Math.round(config!.maxChars!))) : 0;
+
+  return `PART C — WORLD-CLASS 1-PAGE TAILORED COVER LETTER (\`coverLetter\`):
+- Write an authentic, sharp, hiring-manager-ready cover letter tailored to THIS exact job offer and 100% consistent with the tailored CV (same framing, same shift/schedule availability, zero contradictions).
+- **ALWAYS FIT CLEANLY ON 1 SINGLE PAGE!**
+- ${
+    isCharLimited
+      ? `**STRICT CHARACTER LIMIT — HARD CAP: ${maxChars} CHARACTERS!**
+  * The combined letter body (\`salutation\` + all \`paragraphs\` + \`closing\` + \`signatureName\`, including spaces and blank lines between paragraphs) MUST BE **STRICTLY <= ${maxChars} CHARACTERS**!
+  * Aim for ${Math.round(maxChars * 0.85)}–${Math.round(maxChars * 0.96)} characters so it packs maximum punch while NEVER exceeding ${maxChars} characters!
+  * Adjust paragraph count naturally to fit ${maxChars} characters (e.g., 1–2 concise paragraphs if <= 800 chars; 3 tight paragraphs if 1000–2000 chars).`
+      : `**LENGTH (UNLIMITED — 1 CRISP PAGE):**
+  * Write a punchy, high-impact **1-page** cover letter of **260–360 words** (3–4 clean, well-paced paragraphs) that fits comfortably on a single A4 page with generous margins and never spills onto Page 2.`
+  }
+- **TONE & WRITING QUALITY (NO AI CLICHÉS!):**
+  * NEVER open with robotic filler like "I am writing to express my keen interest in..." or "I am thrilled to apply for...". Open directly with a specific, natural hook connecting the candidate's real strengths to what this company needs!
+  * Mirror the same natural, hard-to-disprove subtle boost rules as the CV: NEVER invent fake employers, fake degrees, fake languages, or "which company did you work at?" traps!
+  * For cross-field / non-technical jobs (like hotel cleaning, retail, hospitality), keep the letter warm, practical, reliable, and focused on work ethic, tidiness, punctuality, discretion, and shift availability — NOT AI/ML jargon!
+  * For technical / student / product / AI roles, spotlight relevant real projects, tools, ownership, and measurable impact clearly.
+  * Populate \`senderName\` and \`senderContact\` cleanly from the CV, \`dateLine\` with today's readable date, \`recipientBlock\` with the company name/hiring team, \`subjectLine\` with the exact role title, \`salutation\` (e.g. "Dear Hiring Team,"), \`paragraphs\`, \`closing\` (e.g. "Best regards,"), and \`signatureName\`.
+  * Rate the cover letter honestly out of 100 (\`score\`) plus 4 sub-scores out of 100 (\`roleAlignment\`, \`hookAndStory\`, \`toneAndClarity\`, \`atsAndImpact\`), and explain your strategy clearly in \`executiveNote\` and \`transparencyReport\`.`;
+}
 
 function determinePreservedFormat(cvAttachment: AttachmentPayload | null): PreservedFormat {
   if (cvAttachment?.kind === 'docx' && cvAttachment.docxParagraphs?.length) return 'docx_inplace';
@@ -648,7 +779,7 @@ export async function POST(request: Request): Promise<Response> {
     const body = (await request.json()) as Record<string, unknown>;
     const action = String(body.action ?? '');
     const apiKey = getApiKey(typeof body.clientApiKey === 'string' ? body.clientApiKey : undefined);
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 72_000 } });
 
     if (action === 'test') {
       const { interaction } = await createInteractionWithResilience(ai, {
@@ -683,11 +814,12 @@ export async function POST(request: Request): Promise<Response> {
       });
     }
 
-    // Combined Research + Audit + Initial Tailoring in ONE single fast call
+    // Combined Research + Audit + Initial CV Tailoring + Cover Letter in ONE single fast call
     if (action === 'analyze_and_tailor') {
       const cvText = String(body.cvText ?? '');
       const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
       const roleHint = String(body.roleHint ?? '');
+      const coverLetterConfig = (body.coverLetterConfig ?? { lengthMode: 'unlimited' }) as CoverLetterConfig;
       const jobOffer = await resolveJobOfferText(String(body.jobOffer ?? ''));
       const preservedFormat = determinePreservedFormat(cvAttachment);
 
@@ -762,6 +894,8 @@ PART B — SMART, ROLE-TAILORED CV INSIDE THE ORIGINAL TEMPLATE (\`tailorResult\
 3. Set \`interviewPrepTips\` to \`[]\`.
 4. ${getTemplateInstructions(preservedFormat)}
 
+${getCoverLetterInstructions(coverLetterConfig)}
+
 TARGET JOB OFFER:
 """
 ${jobOffer.slice(0, 12000)}
@@ -788,20 +922,23 @@ Evaluate the candidate's CV below and output strictly conforming JSON.`,
       const parsed = safeParseJson<{
         audit: Record<string, unknown>;
         tailorResult: Record<string, unknown>;
+        coverLetter: Record<string, unknown>;
       }>((interaction as { output_text?: string }).output_text, 'Analyze & Tailor');
 
       return Response.json({
         audit: parsed.audit,
         tailorResult: { ...parsed.tailorResult, preservedFormat },
+        coverLetter: parsed.coverLetter,
         sources: research.sources,
         researchReport,
       });
     }
 
-    // Re-tailor with user achievements, light plausible additions, or strict writing-only
+    // Re-tailor BOTH CV and Cover Letter with user achievements/details
     if (action === 'tailor') {
       const cvText = String(body.cvText ?? '');
       const cvAttachment = (body.cvAttachment ?? null) as AttachmentPayload | null;
+      const coverLetterConfig = (body.coverLetterConfig ?? { lengthMode: 'unlimited' }) as CoverLetterConfig;
       const jobOffer = await resolveJobOfferText(String(body.jobOffer ?? ''));
       const researchReport = String(body.researchReport ?? '');
       const mode = String(body.mode ?? 'writing_only') as TailorMode;
@@ -863,6 +1000,8 @@ ${modeInstructions[mode]}
 
 ${getTemplateInstructions(preservedFormat, audit.detectedTemplate.sectionOrder, audit.detectedTemplate.sidebarSections)}
 
+${getCoverLetterInstructions(coverLetterConfig)}
+
 TARGET JOB OFFER:
 """
 ${jobOffer.slice(0, 12000)}
@@ -912,16 +1051,75 @@ Return strictly valid JSON matching the schema.`,
         response_format: {
           type: 'text',
           mime_type: 'application/json',
-          schema: TAILOR_RESULT_SCHEMA,
+          schema: COMBINED_RETAILOR_SCHEMA,
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson<{
+        tailorResult: Record<string, unknown>;
+        coverLetter: Record<string, unknown>;
+      }>((interaction as { output_text?: string }).output_text, 'CV & Cover Letter Tailoring');
+      return Response.json({
+        tailorResult: { ...parsed.tailorResult, preservedFormat },
+        coverLetter: parsed.coverLetter,
+      });
+    }
+
+    // Interactive user-requested revision on the generated Cover Letter
+    if (action === 'revise_cover_letter') {
+      const jobOffer = await resolveJobOfferText(String(body.jobOffer ?? ''));
+      const changeRequest = String(body.changeRequest ?? '').trim();
+      const currentCoverLetter = body.currentCoverLetter as Record<string, unknown>;
+      const coverLetterConfig = (body.coverLetterConfig ?? { lengthMode: 'unlimited' }) as CoverLetterConfig;
+
+      if (!changeRequest) {
+        return Response.json({ error: 'Please describe what you want to change.' }, { status: 400 });
+      }
+
+      const blocks: InputBlock[] = [
+        {
+          type: 'text',
+          text: `You are Chameleon, an elite cover letter editor.
+The user reviewed their tailored cover letter and requested specific changes below.
+Apply ONLY what the user requested cleanly while keeping the rest of the cover letter strong, natural, 1-page, and aligned with the job offer.
+
+USER'S REQUESTED CHANGES (HIGHEST PRIORITY):
+"""
+${changeRequest}
+"""
+
+TARGET JOB OFFER:
+"""
+${jobOffer.slice(0, 8000)}
+"""
+
+CURRENT COVER LETTER JSON TO UPDATE:
+"""
+${JSON.stringify(currentCoverLetter).slice(0, 16000)}
+"""
+
+${getCoverLetterInstructions(coverLetterConfig)}
+
+Return strictly valid JSON matching the cover letter schema.`,
+        },
+      ];
+
+      const { interaction } = await createInteractionWithResilience(ai, {
+        input: blocks,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: COVER_LETTER_SCHEMA,
         },
         store: false,
       });
 
       const parsed = safeParseJson<Record<string, unknown>>(
         (interaction as { output_text?: string }).output_text,
-        'CV Tailoring'
+        'Cover Letter Revision'
       );
-      return Response.json({ ...parsed, preservedFormat });
+      return Response.json(parsed);
     }
 
     // Interactive user-requested revision on the generated CV

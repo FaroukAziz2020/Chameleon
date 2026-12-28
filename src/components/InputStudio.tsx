@@ -5,11 +5,12 @@ import {
   FileCheck2,
   FileText,
   Globe,
+  Mail,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-import type { UploadedAttachment } from '../types';
+import type { CoverLetterConfig, UploadedAttachment } from '../types';
 import { formatFileSize, parseUploadedFile } from '../utils/fileParsers';
 
 interface InputStudioProps {
@@ -21,8 +22,12 @@ interface InputStudioProps {
   setRoleHint: (v: string) => void;
   companyHint: string;
   setCompanyHint: (v: string) => void;
+  coverLetterConfig: CoverLetterConfig;
+  setCoverLetterConfig: (v: CoverLetterConfig) => void;
   onStartTailor: () => void;
 }
+
+const CHAR_LIMIT_PRESETS = [800, 1200, 1500, 2000, 3000];
 
 export function InputStudio({
   cvAttachment,
@@ -33,6 +38,8 @@ export function InputStudio({
   setRoleHint,
   companyHint,
   setCompanyHint,
+  coverLetterConfig,
+  setCoverLetterConfig,
   onStartTailor,
 }: InputStudioProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -55,31 +62,36 @@ export function InputStudio({
 
   const trimmedOffer = jobOffer.trim();
   const isUrlOffer = /^https?:\/\/\S+/i.test(trimmedOffer);
-  const canAnalyze = cvAttachment !== null && (isUrlOffer || trimmedOffer.length > 25);
+  const hasValidCharLimit =
+    coverLetterConfig.lengthMode === 'unlimited' ||
+    (typeof coverLetterConfig.maxChars === 'number' &&
+      coverLetterConfig.maxChars >= 150 &&
+      coverLetterConfig.maxChars <= 20000);
+  const canAnalyze =
+    cvAttachment !== null && (isUrlOffer || trimmedOffer.length > 25) && hasValidCharLimit;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       {/* Hero */}
       <section className="text-center max-w-3xl mx-auto pt-2 space-y-4">
-        <div className="inline-flex items-center gap-2 rounded-full border border-violet-200/80 bg-white/90 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-xs backdrop-blur-sm">
+        <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-violet-200/80 bg-white/90 px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-xs backdrop-blur-sm">
           <Globe className="h-3.5 w-3.5 text-cyan-600" />
           <span>Live Web Research</span>
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          <span>100-Point Fit Rating</span>
+          <span>CV &amp; 1-Page Cover Letter</span>
           <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-500" />
-          <span>Original Template Preserved</span>
+          <span>100-Point Fit Rating</span>
         </div>
 
         <h1 className="font-editorial text-4xl sm:text-5xl md:text-6xl tracking-tight text-slate-950 leading-[1.06]">
           Keep your template.{' '}
-          <span className="italic chameleon-accent-text">Adapt every word to win.</span>
+          <span className="italic chameleon-accent-text">Tailor your CV &amp; cover letter to win.</span>
         </h1>
 
         <p className="text-sm sm:text-base text-slate-700 max-w-2xl mx-auto leading-relaxed">
-          Chameleon researches your target role across the web, rates your CV out of 100, respects your
-          exact original CV template, leaves it untouched if it&apos;s already a great fit, or tailors
-          only the content — with your real achievements, pure writing polish, or light plausible
-          additions.
+          Chameleon researches your target role across the web, rates both your CV and cover letter out
+          of 100, respects your exact original CV template, and writes a crisp 1-page cover letter
+          matched to the offer — all in one go.
         </p>
       </section>
 
@@ -264,6 +276,102 @@ export function InputStudio({
         </div>
       </section>
 
+      {/* Cover Letter Length Option */}
+      <section className="rounded-3xl border border-cyan-200/80 bg-white/92 backdrop-blur-sm p-5 chameleon-paper">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-500 via-indigo-500 to-fuchsia-500 text-white shadow-sm shrink-0">
+              <Mail className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                3. Cover Letter Length <span className="text-xs font-semibold text-cyan-700">(Always 1 Page)</span>
+              </h2>
+              <p className="text-xs text-slate-500">
+                Choose a full 1-page letter or set an exact character limit for online application forms
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-2xl border border-slate-200 bg-slate-100/80 p-1 self-start md:self-auto">
+            <button
+              type="button"
+              onClick={() => setCoverLetterConfig({ lengthMode: 'unlimited' })}
+              className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                coverLetterConfig.lengthMode === 'unlimited'
+                  ? 'chameleon-gradient text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Unlimited (1 Page)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setCoverLetterConfig({
+                  lengthMode: 'char_limit',
+                  maxChars: coverLetterConfig.maxChars ?? 1500,
+                })
+              }
+              className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                coverLetterConfig.lengthMode === 'char_limit'
+                  ? 'chameleon-gradient text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Character Limit
+            </button>
+          </div>
+        </div>
+
+        {coverLetterConfig.lengthMode === 'char_limit' && (
+          <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-3">
+            <label htmlFor="cover-letter-max-chars" className="text-xs font-bold text-slate-700">
+              Max characters:
+            </label>
+            <input
+              id="cover-letter-max-chars"
+              type="number"
+              min={150}
+              max={20000}
+              step={50}
+              value={coverLetterConfig.maxChars ?? 1500}
+              onChange={(e) => {
+                const parsed = parseInt(e.target.value, 10);
+                setCoverLetterConfig({
+                  lengthMode: 'char_limit',
+                  maxChars: Number.isNaN(parsed) ? undefined : parsed,
+                });
+              }}
+              className="w-28 rounded-xl border border-violet-300 bg-white px-3 py-1.5 text-sm font-code font-bold text-slate-900 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/15"
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {CHAR_LIMIT_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() =>
+                    setCoverLetterConfig({ lengthMode: 'char_limit', maxChars: preset })
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-code font-semibold transition ${
+                    coverLetterConfig.maxChars === preset
+                      ? 'border-violet-400 bg-violet-50 text-violet-900'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
+                  }`}
+                >
+                  {preset.toLocaleString()}
+                </button>
+              ))}
+            </div>
+            {!hasValidCharLimit && (
+              <span className="text-xs font-medium text-rose-600">
+                Enter between 150 and 20,000 characters
+              </span>
+            )}
+          </div>
+        )}
+      </section>
+
       <div className="flex justify-center pb-4">
         <button
           type="button"
@@ -272,7 +380,7 @@ export function InputStudio({
           className="group inline-flex items-center gap-2.5 rounded-2xl chameleon-gradient px-9 py-4 text-base font-bold text-white shadow-xl shadow-violet-500/20 hover:shadow-2xl hover:scale-[1.01] disabled:opacity-45 disabled:hover:scale-100 disabled:cursor-not-allowed transition"
         >
           <Sparkles className="h-5 w-5 text-yellow-200" />
-          Tailor My CV
+          Tailor My CV &amp; Cover Letter
           <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
         </button>
       </div>

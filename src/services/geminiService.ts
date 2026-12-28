@@ -1,5 +1,7 @@
 import type {
   CitationSource,
+  CoverLetterConfig,
+  CoverLetterResult,
   FitAuditResult,
   TailorMode,
   TailorResult,
@@ -57,15 +59,18 @@ export async function analyzeAndTailorCv(params: {
   jobOffer: string;
   roleHint?: string;
   companyHint?: string;
+  coverLetterConfig: CoverLetterConfig;
 }): Promise<{
   audit: FitAuditResult;
   tailorResult: TailorResult;
+  coverLetter: CoverLetterResult;
   sources: CitationSource[];
   researchReport: string;
 }> {
   return callGeminiApi<{
     audit: FitAuditResult;
     tailorResult: TailorResult;
+    coverLetter: CoverLetterResult;
     sources: CitationSource[];
     researchReport: string;
   }>({
@@ -75,6 +80,7 @@ export async function analyzeAndTailorCv(params: {
     jobOffer: params.jobOffer,
     roleHint: params.roleHint ?? '',
     companyHint: params.companyHint ?? '',
+    coverLetterConfig: params.coverLetterConfig,
   });
 }
 
@@ -87,8 +93,9 @@ export async function tailorCv(params: {
   gapAnswers: Record<string, string>;
   generalAchievementNote: string;
   evidenceFiles: UploadedAttachment[];
-}): Promise<TailorResult> {
-  return callGeminiApi<TailorResult>({
+  coverLetterConfig: CoverLetterConfig;
+}): Promise<{ tailorResult: TailorResult; coverLetter: CoverLetterResult }> {
+  return callGeminiApi<{ tailorResult: TailorResult; coverLetter: CoverLetterResult }>({
     action: 'tailor',
     cvText: '',
     cvAttachment: serializeAttachment(params.cvAttachment),
@@ -99,6 +106,7 @@ export async function tailorCv(params: {
     gapAnswers: params.gapAnswers,
     generalAchievementNote: params.generalAchievementNote,
     evidenceFiles: params.evidenceFiles.map((f) => serializeAttachment(f)).filter(Boolean),
+    coverLetterConfig: params.coverLetterConfig,
   });
 }
 
@@ -116,5 +124,20 @@ export async function reviseTailoredCv(params: {
     audit: params.audit,
     currentResult: params.currentResult,
     changeRequest: params.changeRequest,
+  });
+}
+
+export async function reviseCoverLetter(params: {
+  jobOffer: string;
+  currentCoverLetter: CoverLetterResult;
+  changeRequest: string;
+  coverLetterConfig: CoverLetterConfig;
+}): Promise<CoverLetterResult> {
+  return callGeminiApi<CoverLetterResult>({
+    action: 'revise_cover_letter',
+    jobOffer: params.jobOffer,
+    currentCoverLetter: params.currentCoverLetter,
+    changeRequest: params.changeRequest,
+    coverLetterConfig: params.coverLetterConfig,
   });
 }

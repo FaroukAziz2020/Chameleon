@@ -211,6 +211,37 @@ export interface TailorResult {
   sections: TailoredSection[];
 }
 
+export type CoverLetterLengthMode = 'unlimited' | 'char_limit';
+
+export interface CoverLetterConfig {
+  lengthMode: CoverLetterLengthMode;
+  maxChars?: number;
+}
+
+export interface CoverLetterSubScores {
+  roleAlignment: number;
+  hookAndStory: number;
+  toneAndClarity: number;
+  atsAndImpact: number;
+}
+
+export interface CoverLetterResult {
+  score: number;
+  subScores: CoverLetterSubScores;
+  executiveNote: string;
+  transparencyReport: string;
+  keyAnglesHighlighted: string[];
+  senderName: string;
+  senderContact: string;
+  dateLine: string;
+  recipientBlock: string;
+  subjectLine: string;
+  salutation: string;
+  paragraphs: string[];
+  closing: string;
+  signatureName: string;
+}
+
 export interface SavedTailorSession {
   id: string;
   createdAt: string;
